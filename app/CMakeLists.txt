@@ -1,0 +1,12 @@
+add_executable(voxelkitCli main.cpp)
+target_link_libraries(voxelkitCli PRIVATE VoxelKit::voxelkit project_options project_warnings)
+set_target_properties(voxelkitCli PROPERTIES CXX_SCAN_FOR_MODULES ON CXX_MODULE_STD ON OUTPUT_NAME voxelkit ARCHIVE_OUTPUT_NAME voxelkit-cli)
+if(TARGET voxelkit_viewer)
+    target_link_libraries(voxelkitCli PRIVATE voxelkit_viewer)
+endif()
+if(MSVC)
+    target_compile_options(voxelkitCli PRIVATE /wd4996)
+endif()
+
+include(GNUInstallDirs)
+install(TARGETS voxelkitCli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

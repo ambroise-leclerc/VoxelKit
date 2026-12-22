@@ -1,0 +1,16 @@
+﻿build/
+builds/
+out/
+cmake-build-*/
+.vs/
+.vscode/
+CMakeUserPresets.json
+Testing/
+*.log
+.DS_Store
+Thumbs.db
+# Working files of the WebFront developer environment
+viewer/.webfront/
+# Volumes fetched by the gallery or recorded by a scenario
+data/
+captures/
