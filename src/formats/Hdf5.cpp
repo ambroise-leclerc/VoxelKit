@@ -539,7 +539,7 @@ Result<File> File::open(Buffer buffer) {
         start = start == 0 ? 512 : start * 2;
         if (start >= bytes.size() || start > (std::size_t{1} << 26)) return fail("this is not an HDF5 file");
     }
-    Parser parser{.out = out, .bytes = bytes};
+    Parser parser{.out = out, .bytes = bytes, .O = 8, .L = 8, .visited = {}, .problem = {}};
     Cursor c(bytes, start + 8);
     const auto version = c.u8();
     std::uint64_t root = undefined;
@@ -590,7 +590,7 @@ Result<Buffer> File::read(const Dataset& d, const std::function<void(double)>& p
     const auto chunkBytes = chunkElements * d.type.size;
     if (chunkBytes > (std::uint64_t{1} << 32)) return fail("the chunks of {} are too large", d.path);
     auto filters = d.filters;
-    Parser parser{.out = const_cast<File&>(*this), .bytes = bytes, .O = offsetSize, .L = lengthSize};
+    Parser parser{.out = const_cast<File&>(*this), .bytes = bytes, .O = offsetSize, .L = lengthSize, .visited = {}, .problem = {}};
     std::vector<Parser::Chunk> chunks;
     if (!filters.empty() && filters.front().id == ~0U) {
         filters.erase(filters.begin());

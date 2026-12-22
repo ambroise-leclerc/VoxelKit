@@ -71,7 +71,6 @@ class Bits {
         filled = 0;
         missing = 0;
     }
-    [[nodiscard]] std::span<const std::byte> all() const { return data; }
 
    private:
     std::span<const std::byte> data;

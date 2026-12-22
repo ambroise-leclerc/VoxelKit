@@ -376,7 +376,7 @@ Result<Volume> fromNrrd(Buffer buffer, const std::filesystem::path& path, const 
     v.sample = *type;
     std::vector<std::size_t> sizes;
     for (const auto& word : words(field({"sizes"}))) sizes.push_back(static_cast<std::size_t>(number(word).value_or(0)));
-    if (sizes.size() != number(field({"dimension"})).value_or(0) || sizes.size() < 3 || sizes.size() > 4) return fail("{} has {} dimensions: a volume has three or four", v.name, sizes.size());
+    if (static_cast<double>(sizes.size()) != number(field({"dimension"})).value_or(0) || sizes.size() < 3 || sizes.size() > 4) return fail("{} has {} dimensions: a volume has three or four", v.name, sizes.size());
     if (std::ranges::any_of(sizes, [](auto n) { return n == 0 || n > 1'000'000; })) return fail("{} has a dimension that makes no sense", v.name);
     const auto directions = vectorsOf(field({"space directions"}));
     const auto kinds = words(field({"kinds"}));
