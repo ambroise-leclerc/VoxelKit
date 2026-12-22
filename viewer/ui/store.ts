@@ -1,21 +1,23 @@
 import {useSyncExternalStore} from 'react';
-import {type Annotation, defaults, type Settings, type Source, T, viewer, type Volume} from './bridge';
+import {type Annotation, type Colormap, defaults, type Settings, type Source, T, viewer, type Volume} from './bridge';
 
 export type Tab = 'look' | 'cuts' | 'notes' | 'facts';
-export type Layout = 'four' | 'space' | 'cut' | 'cuts';
+export type Layout = 'four' | 'space' | 'cut' | 'cuts' | 'probe';
 export interface Toast { id: number; kind: 'error' | 'picture' | 'info'; text: string }
 export interface State {
-    device: string; sources: Source[]; volume: Volume | null; opening: {title: string; stage: string; fraction: number} | null;
+    device: string; sources: Source[]; colormaps: Colormap[]; volume: Volume | null; opening: {title: string; stage: string; fraction: number} | null;
     gallery: boolean; files: boolean; help: boolean; hidden: boolean; fullscreen: boolean; inspector: boolean; tab: Tab; layout: Layout; main: number;
     tool: number; settings: Settings; annotations: Annotation[]; toasts: Toast[]; flash: number;
 }
 let state: State = {
-    device: '', sources: [], volume: null, opening: null, gallery: true, files: false, help: false, hidden: false, fullscreen: false, inspector: true, tab: 'look',
+    device: '', sources: [], colormaps: [], volume: null, opening: null, gallery: true, files: false, help: false, hidden: false, fullscreen: false, inspector: true, tab: 'look',
     layout: 'four', main: 1, tool: 0, settings: defaults, annotations: [], toasts: [], flash: 0,
 };
 const listeners = new Set<() => void>();
 export const get = () => state;
 export const set = (next: Partial<State>) => {
+    // The probe is a way of the engine too: one cut, moved by hand in space.
+    if (next.layout && (next.layout === 'probe') !== (state.layout === 'probe')) void viewer.probe(next.layout === 'probe');
     state = {...state, ...next};
     for (const listener of listeners) listener();
 };

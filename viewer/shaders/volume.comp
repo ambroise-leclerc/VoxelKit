@@ -55,6 +55,7 @@ void main() {
     if (frame.flags.x > 0.5) {
         const vec3 normals[3] = vec3[3](frame.cutZ.xyz, frame.cutY.xyz, frame.cutX.xyz);
         for (int i = 0; i < 3; ++i) {
+            if (((int(frame.flags.x) >> i) & 1) == 0) continue;  // one bit for each cut that is shown
             const float along = dot(ray, normals[i]);
             if (abs(along) < 1e-5) continue;
             const float t = dot(frame.cutCentre.xyz - eye, normals[i]) / along;
@@ -62,7 +63,7 @@ void main() {
         }
     }
     const vec3 tints[3] = vec3[3](frame.views[1].tint.rgb, frame.views[2].tint.rgb, frame.views[3].tint.rgb);
-    const float veil = 0.05;
+    const float veil = frame.flags.w;
 
     vec4 colour = vec4(0.0);
     if (far > near) {

@@ -66,7 +66,7 @@ const keyDown = (e: KeyboardEvent) => {
     const actions: Record<string, () => void> = {
         Space: () => void viewer.play(!(frame[T.playing] > 0)), KeyG: () => set({gallery: true}), KeyP: () => void takePicture(), KeyH: () => set({help: !s.help}), KeyI: () => set({inspector: !s.inspector}),
         Tab: () => set({hidden: !s.hidden}), KeyF: () => { set({fullscreen: !s.fullscreen}); void viewer.fullscreen(!s.fullscreen); },
-        Digit1: () => set({layout: 'four'}), Digit2: () => set({layout: 'space'}), Digit3: () => set({layout: 'cuts'}), Delete: () => { if (frame[T.selected]) void viewer.removeAnnotation(frame[T.selected]); },
+        Digit1: () => set({layout: 'four'}), Digit2: () => set({layout: 'space'}), Digit3: () => set({layout: 'cuts'}), Digit4: () => set({layout: 'probe'}), Delete: () => { if (frame[T.selected]) void viewer.removeAnnotation(frame[T.selected]); },
     };
     if (actions[e.code]) { e.preventDefault(); actions[e.code](); }
 };
@@ -90,7 +90,8 @@ function App() {
 
 const start = async () => {
     await globalThis.webFront.ready;
-    const [device, sources] = await Promise.all([viewer.attach(), viewer.catalogue()]);
+    const [device, sources, colormaps] = await Promise.all([viewer.attach(), viewer.catalogue(), viewer.colormaps()]);
+    set({colormaps});
     set({device: device ?? '', sources});
     const regions = publishRegions(globalThis.webFront, {onError: (error) => console.warn(error)});
     onPanelsMoved(() => regions.refresh());

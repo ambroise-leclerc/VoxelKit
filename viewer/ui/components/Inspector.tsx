@@ -7,14 +7,16 @@ import {Icon} from '../icons';
 import {area, change, get, length, number, open, preset, set, toast, useStore, type Tab} from '../store';
 import {inks, viewNames, viewTints} from './Workspace';
 
-/// The colours of the engine, as CSS: only to choose among them.
-export const palettes = [
-    'linear-gradient(90deg,#000,#fff)', 'linear-gradient(90deg,#000,#3d4763,#a9b7b0,#fff)', 'linear-gradient(90deg,#000,#5c0a12,#e8402a,#ffd9a0,#fff)',
-    'linear-gradient(90deg,#000,#7a1500,#ff7a00,#ffe566,#fff)', 'linear-gradient(90deg,#000,#0b2a6b,#2aa3ff,#bff3ff,#fff)', 'linear-gradient(90deg,#440154,#3b528b,#21918c,#5ec962,#fde725)',
-    'linear-gradient(90deg,#020617,#1d4ed8,#22d3ee,#a7f3d0,#fef9c3)', 'linear-gradient(90deg,#0a0214,#5b21b6,#e879f9,#fde2ff)', 'linear-gradient(90deg,#000,#6b2a1a,#d98a6a,#f6dcc4,#fff)',
-    'linear-gradient(90deg,#000,#5a3a00,#d9a520,#fff0b0,#fff)', 'linear-gradient(90deg,#39c6ff,#0b2a6b,#000,#7a1500,#ffb13d)', 'linear-gradient(90deg,#30123b,#4686fb,#1be5b5,#a4fc3c,#fb7e21,#7a0403)',
-];
-
+/// The colormaps of the engine: one is chosen, and the name of the one under the pointer is read.
+function Colormaps({label, value, onChange}: {label: string; value: number; onChange: (row: number) => void}) {
+    const maps = useStore((s) => s.colormaps);
+    const [over, setOver] = useState(-1);
+    return <>
+        <h3 className="with-name">{label}<b>{maps[over < 0 ? value : over]?.name}</b></h3>
+        <div className="palettes" onPointerLeave={() => setOver(-1)}>{maps.map((map, row) =>
+            <button key={row} className={row === value ? 'on' : ''} style={{background: map.gradient}} onPointerEnter={() => setOver(row)} onClick={() => onChange(row)} aria-label={map.name} />)}</div>
+    </>;
+}
 function Slider({label, value, low, high, step = 0.01, text, onChange}: {label: string; value: number; low: number; high: number; step?: number; text?: string; onChange: (v: number) => void}) {
     const part = Math.min(1, Math.max(0, (value - low) / (high - low)));
     return <label className="slider">
@@ -34,7 +36,7 @@ function Toggle({label, value, onChange}: {label: string; value: boolean; onChan
 
 /// The histogram of the volume, and over it the window: its two ends are dragged, or the whole of it.
 function Histogram() {
-    const histogram = useStore((s) => s.volume?.histogram), low = useStore((s) => s.settings.low), high = useStore((s) => s.settings.high), palette = useStore((s) => s.settings.palette);
+    const histogram = useStore((s) => s.volume?.histogram), low = useStore((s) => s.settings.low), high = useStore((s) => s.settings.high), gradient = useStore((s) => s.colormaps[s.settings.slicePalette]?.gradient);
     const volume = useStore((s) => s.volume);
     const canvas = useRef<HTMLCanvasElement>(null), host = useRef<HTMLDivElement>(null);
     // A window that is a sliver of the whole range is shown with what surrounds it, not lost at one end: the part of the range that
@@ -87,7 +89,7 @@ function Histogram() {
     const real = (part: number) => volume ? number(volume.lowest + part * (volume.highest - volume.lowest)) : '';
     return <div className="histogram" ref={host}>
         <canvas ref={canvas} />
-        <div className="range" style={{left: `${l * 100}%`, width: `${(h - l) * 100}%`, background: palettes[palette]}} onPointerDown={drag('both')}>
+        <div className="range" style={{left: `${l * 100}%`, width: `${(h - l) * 100}%`, background: gradient}} onPointerDown={drag('both')}>
             <i className="low" onPointerDown={drag('low')} /><i className="high" onPointerDown={drag('high')} />
         </div>
         <div className="ends"><span>{real(low)}</span><span>{real(high)}</span></div>
@@ -105,10 +107,8 @@ function Look() {
         <h3>{t('Window')}</h3>
         <Histogram />
         <Slider label={t('Contrast')} value={s.gamma} low={0.3} high={3} onChange={(gamma) => change({gamma})} />
-        <h3>{t('Colours')}</h3>
-        <div className="palettes">{palettes.map((gradient, row) =>
-            <button key={row} className={row === s.palette ? 'on' : ''} style={{background: gradient}} onClick={() => change({palette: row})} aria-label={`${t('Colours')} ${row + 1}`} />)}</div>
-        <Toggle label={t('Colour the cuts')} value={s.sliceColour > 0} onChange={(on) => change({sliceColour: on ? 1 : 0})} />
+        <Colormaps label={t('Colormap of the cuts')} value={s.slicePalette} onChange={(slicePalette) => change({slicePalette})} />
+        <Colormaps label={t('Colormap in space')} value={s.palette} onChange={(palette) => change({palette})} />
         <h3>{t('In space')}</h3>
         <Choice value={s.render} options={[[0, t('Density')], [1, t('Brightest')], [2, t('Surface')]]} onChange={(render) => change({render})} />
         {s.render === 0 && <Slider label={t('Opacity')} value={Math.log10(s.density)} low={-1.3} high={1.3} text={number(s.density)} onChange={(v) => change({density: 10 ** v})} />}
@@ -123,12 +123,13 @@ function Cuts() {
     const s = useStore((state) => state.settings), volume = useStore((state) => state.volume);
     if (!volume) return null;
     const most = Math.hypot(volume.extentX, volume.extentY, volume.extentZ) * 0.5;
-    const keys: [keyof Settings, keyof Settings][] = [['thicknessA', 'modeA'], ['thicknessB', 'modeB'], ['thicknessC', 'modeC']];
+    const probing = useStore((state) => state.layout === 'probe');
+    const all: [keyof Settings, keyof Settings][] = [['thicknessA', 'modeA'], ['thicknessB', 'modeB'], ['thicknessC', 'modeC']], keys = probing ? all.slice(0, 1) : all;
     return <>
         {keys.map(([thickness, mode], cut) => {
             const value = s[thickness] as number;
             return <section key={cut} className="cut" style={{'--tint': viewTints[cut + 1]} as React.CSSProperties}>
-                <h3><i />{t(viewNames[cut + 1])}</h3>
+                <h3><i />{t(probing ? 'Probe' : viewNames[cut + 1])}</h3>
                 <Slider label={t('Thickness')} value={Math.sqrt(value / most)} low={0} high={1} step={0.002} text={value > 0 ? length(value, volume.unit) : t('one sample')}
                     onChange={(v) => change({[thickness]: most * v * v})} />
                 <Choice value={s[mode] as number} options={[[0, t('Mean')], [1, t('Brightest')], [2, t('Darkest')]]} onChange={(v) => change({[mode]: v})} />

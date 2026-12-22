@@ -109,10 +109,10 @@ class Scene final : public Backend {
             const auto before = settings_;
             settings_ = next;
             settings_.palette = std::clamp(next.palette, 0, static_cast<int>(paletteRows) - 1);
+            settings_.slicePalette = std::clamp(next.slicePalette, 0, static_cast<int>(paletteRows) - 1);
             if (settings_.high <= settings_.low) settings_.high = settings_.low + 1e-4;
             mirror();
-            const bool cuts = before.low != next.low || before.high != next.high || before.gamma != next.gamma || before.sliceColour != next.sliceColour ||
-                              (next.sliceColour && before.palette != next.palette);
+            const bool cuts = before.low != next.low || before.high != next.high || before.gamma != next.gamma || before.slicePalette != next.slicePalette;
             for (std::size_t i = 0; i < 3; ++i) stale[i + 1] = stale[i + 1] || cuts || thickness(i, before) != thickness(i, next) || mode(i, before) != mode(i, next);
             stale[0] = true;
         });
@@ -155,8 +155,8 @@ class Scene final : public Backend {
         post([this, name = which] {
             auto next = settings_;
             const double slab = length(grid.extent) * 0.12;
-            if (name == "scanner") next.thicknessA = next.thicknessB = next.thicknessC = 0, next.modeA = next.modeB = next.modeC = 0, next.sliceColour = 0;
-            else if (name == "angio") next.thicknessA = next.thicknessB = next.thicknessC = slab, next.modeA = next.modeB = next.modeC = 1, next.sliceColour = 0, next.render = 1, next.palette = 2;
+            if (name == "scanner") next.thicknessA = next.thicknessB = next.thicknessC = 0, next.modeA = next.modeB = next.modeC = 0, next.slicePalette = 0;
+            else if (name == "angio") next.thicknessA = next.thicknessB = next.thicknessC = slab, next.modeA = next.modeB = next.modeC = 1, next.slicePalette = 0, next.render = 1, next.palette = 3;
             else if (name == "volume") next.render = 0, next.clip = 0;
             else if (name == "surface") next.render = 2, next.clip = 0;
             settings_ = next;
@@ -171,6 +171,19 @@ class Scene final : public Backend {
             draft.reset();
             restroke = true;
         });
+    }
+    void probe(bool on) override {
+        post([this, on] {
+            probing = on;
+            near = {};
+            restroke = true;
+            for (auto& s : stale) s = true;
+        });
+    }
+    [[nodiscard]] std::vector<ColormapEntry> colormaps() const override {
+        std::vector<ColormapEntry> out;
+        for (auto& [name, gradient] : viewer::colormaps()) out.push_back({name, gradient});
+        return out;
     }
     void play(bool on) override {
         post([this, on] { playing = on && volume && volume->instants() > 1; });
@@ -460,7 +473,7 @@ class Scene final : public Backend {
         next.high = std::clamp((st.high - from) / span, next.low + 0.01, 1.0);
         const bool flow = volume->instants() > 1 && volume->geometry == Geometry::sector;
         next.render = flow ? 1 : 0;
-        next.palette = flow ? 2 : volume->format == "procedural" ? (volume->instants() > 1 ? 4 : 9) : 1;
+        next.palette = flow ? 3 : volume->format == "procedural" && volume->instants() > 1 ? 8 : 2;  // Hot, Plasma, Bone
         if (volume->source == "demo:fractal") next.render = 2, next.surface = 0.5, next.low = 0, next.high = 1;
         if (volume->source == "demo:vortex") next.low = 0.02, next.high = 0.9, next.density = 1.6;
         // A volume that is full of matter shows nothing but its box: it opens on the first cut, to be looked into.
@@ -717,7 +730,7 @@ class Scene final : public Backend {
 
     // ---- gestures
 
-    enum class Drag { none, orbit, move, window, panCut, centreCut, turnCut, turnInSpace, draw, handle };
+    enum class Drag { none, orbit, move, window, panCut, centreCut, turnCut, turnInSpace, draw, handle, probeMove, probeTilt, probeTwist };
 
     void handle(const PointerInput& e) {
         using Kind = PointerInput::Kind;
@@ -755,6 +768,18 @@ class Scene final : public Backend {
         const double dx = std::abs(px - at->x), dy = std::abs(py - at->y), reach = 9 * ratio;
         if (dx < reach * 1.6 && dy < reach * 1.6) return 1;
         return dx < reach || dy < reach ? 2 : 0;
+    }
+    /// How far from the centre of the cut its handles are, in space.
+    [[nodiscard]] double handleReach() const { return length(grid.extent) * 0.2; }
+    [[nodiscard]] Vec3 tiltHandle() const { return centre + cutFrame.rotate({0, 0, 1}) * (handleSide * handleReach()); }
+    [[nodiscard]] Vec3 twistHandle() const { return centre + cutFrame.rotate({1, 0, 0}) * (handleReach() * 1.15); }
+    /// Which handle of the probe is under the pointer: 4 its centre, 5 the one that tilts it, 6 the one that turns it.
+    [[nodiscard]] int probeUnder(double px, double py) const {
+        const auto close = [&](const Vec3& world) {
+            const auto at = project(0, world);
+            return at && std::hypot(at->x - px, at->y - py) < 12 * ratio;
+        };
+        return close(tiltHandle()) ? 5 : close(twistHandle()) ? 6 : close(centre) ? 4 : 0;
     }
     /// The handle of an annotation under the pointer, in a view where it shows.
     [[nodiscard]] std::optional<std::pair<std::size_t, std::size_t>> handleUnder(std::size_t view, double px, double py) const {
@@ -812,7 +837,8 @@ class Scene final : public Backend {
             return;
         }
         if (view == 0) {
-            drag = tool_ == 7 || shift ? Drag::turnInSpace : Drag::orbit;
+            const int grabbed = probing && tool_ == 0 ? probeUnder(e.x, e.y) : 0;
+            drag = grabbed == 4 ? Drag::probeMove : grabbed == 5 ? Drag::probeTilt : grabbed == 6 ? Drag::probeTwist : tool_ == 7 || shift ? Drag::turnInSpace : Drag::orbit;
             return;
         }
         if (const auto grabbed = handleUnder(view, e.x, e.y); grabbed && tool_ == 0) {
@@ -822,7 +848,7 @@ class Scene final : public Backend {
             restroke = true;
             return;
         }
-        const int cross = tool_ == 7 ? 2 : crossUnder(view, e.x, e.y);
+        const int cross = tool_ == 7 ? 2 : probing ? 0 : crossUnder(view, e.x, e.y);
         drag = cross == 1 ? Drag::centreCut : cross == 2 ? Drag::turnCut : Drag::panCut;
     }
 
@@ -848,6 +874,34 @@ class Scene final : public Backend {
                 const double turn = 0.0085 / ratio;
                 turnFrame(down, dx * turn);
                 turnFrame(right, -dy * turn);
+                break;
+            }
+            case Drag::probeMove: {
+                // The probe slides: the cut keeps its direction and follows the pointer, at the depth it is.
+                const auto [camRight, camDown, camForward] = axesOf(0);
+                const double step = 2 * dot(centre - originOf(0), camForward) * tanHalf / std::max(rects[0].h, 1.0);
+                moveCentre(camRight * (dx * step) + camDown * (dy * step));
+                for (auto& s : stale) s = true;
+                break;
+            }
+            case Drag::probeTilt: {
+                // The probe rocks: its handle follows the pointer over a sphere around the centre of the cut.
+                const Vec3 eye = originOf(0), ray = rayAt(e.x, e.y), handle = cutFrame.rotate({0, 0, 1}) * handleSide;
+                const double radius = handleReach(), along = dot(centre - eye, ray);
+                const Vec3 nearest = eye + ray * along;  // of the ray, to the centre
+                const double off = length(nearest - centre);
+                const Vec3 onSphere = off < radius ? nearest - ray * std::sqrt(radius * radius - off * off) : centre + (nearest - centre) * (radius / off);
+                const Vec3 wanted = normalize(onSphere - centre), axis = cross(handle, wanted);
+                if (length(axis) > 1e-9) turnFrame(normalize(axis), std::atan2(length(axis), dot(handle, wanted)));
+                break;
+            }
+            case Drag::probeTwist: {
+                // The probe turns about its own axis.
+                const auto pivot = project(0, centre);
+                if (!pivot) break;
+                const double was = std::atan2(last.y - pivot->y, last.x - pivot->x), is = std::atan2(e.y - pivot->y, e.x - pivot->x);
+                const Vec3 normal = cutFrame.rotate({0, 0, 1});
+                turnFrame(normal, std::remainder(is - was, 2 * std::numbers::pi) * (dot(normal, axesOf(0)[2]) > 0 ? 1.0 : -1.0));
                 break;
             }
             case Drag::window: {
@@ -928,6 +982,11 @@ class Scene final : public Backend {
         } else if (was == Drag::handle && grip.first < notes.size()) {
             ask(notes[grip.first]);
             tellNotes();
+        } else if (was == Drag::orbit && probing && travelled < 4 * ratio && tool_ == 0) {
+            // A click on what shows of the volume: the probe goes there.
+            if (const auto hit = pick(e.x, e.y))
+                glide = {.active = true, .at = 0, .during = 0.35, .camera = camera, .cameraTo = camera, .frame = cutFrame, .frameTo = cutFrame, .centre = centre, .centreTo = *hit, .distance = distance,
+                         .distanceTo = distance, .target = target, .targetTo = target};
         } else if (was == Drag::panCut && travelled < 4 * ratio && dragView > 0 && tool_ == 0) {
             // A click without a drag: the three cuts meet there.
             const Vec3 wanted = onCut(dragView, e.x, e.y);
@@ -949,11 +1008,13 @@ class Scene final : public Backend {
             hoverAt = onCut(view, e.x, e.y);
             if (tool_ == 0) {
                 if (const auto grabbed = handleUnder(view, e.x, e.y)) near = {.what = 3, .view = over, .note = notes[grabbed->first].id}, cursor = 1;
-                else if (const int cross = crossUnder(view, e.x, e.y)) near = {.what = cross, .view = over, .note = 0}, cursor = cross == 1 ? 2 : 3;
+                else if (const int cross = probing ? 0 : crossUnder(view, e.x, e.y)) near = {.what = cross, .view = over, .note = 0}, cursor = cross == 1 ? 2 : 3;
             } else
                 cursor = tool_ == 1 ? 0 : tool_ == 7 ? 3 : 4;
-        } else if (over == 0)
+        } else if (over == 0) {
             cursor = tool_ >= 2 && tool_ <= 4 ? 4 : 1;
+            if (const int grabbed = probing && tool_ == 0 ? probeUnder(e.x, e.y) : 0) near = {.what = grabbed, .view = 0, .note = 0}, cursor = grabbed == 4 ? 2 : 3;
+        }
         if (near.what != before_ || near.note != beforeNote) restroke = true;
     }
 
@@ -977,6 +1038,12 @@ class Scene final : public Backend {
         glide.active = false;
         if (view == 0) {
             if (held_ & 1) moveCentre(cutFrame.rotate({0, 0, 1}) * (-notches * std::max(grid.grain, settings_.thicknessA / 4)));
+            else if (probing && (held_ & 2)) {
+                auto& asked = askedThickness[0];
+                if (std::abs(asked - settings_.thicknessA) > grid.grain) asked = settings_.thicknessA;
+                asked = std::clamp(asked - notches * std::max(grid.grain, asked * 0.15), 0.0, length(grid.extent));
+                setThickness(0, asked);
+            }
             else zoomSpace(e.dy);
             return;
         }
@@ -1095,34 +1162,72 @@ class Scene final : public Backend {
             for (int a = 0; a < 8; ++a)
                 for (const int bit : {1, 2, 4})
                     if (!(a & bit)) edge(0, corner(a), corner(a | bit), white, 0.13, 1);
-            if (settings_.planes)
+            // The polygon where a plane meets the box: its corners are on the edges of the box, in order around the normal.
+            const auto meeting = [&](const Vec3& through, const Vec3& right, const Vec3& down, const Vec3& forward) {
+                std::vector<Vec3> met;
+                for (int a = 0; a < 8; ++a)
+                    for (const int bit : {1, 2, 4}) {
+                        if (a & bit) continue;
+                        const Vec3 p = corner(a), q = corner(a | bit);
+                        const double dp = dot(p - through, forward), dq = dot(q - through, forward);
+                        if ((dp < 0) != (dq < 0)) met.push_back(p + (q - p) * (dp / (dp - dq)));
+                    }
+                if (met.size() < 3) return std::vector<Vec3>{};
+                Vec3 middle;
+                for (const auto& p : met) middle += p;
+                middle = middle / static_cast<double>(met.size());
+                std::ranges::sort(met, [&](const Vec3& p, const Vec3& q) { return std::atan2(dot(p - middle, down), dot(p - middle, right)) < std::atan2(dot(q - middle, down), dot(q - middle, right)); });
+                return met;
+            };
+            const auto outline = [&](const std::vector<Vec3>& met, const std::array<double, 3>& colour, double opacity, double width, double dash = 0) {
+                for (std::size_t p = 0; p < met.size(); ++p) edge(0, met[p], met[(p + 1) % met.size()], colour, opacity, width, dash, dash);
+            };
+            if (probing) {
+                // The probe: the volume its cut takes, between its two faces, and the handles that move it.
+                const auto [right, down, forward] = axesOf(1);
+                const auto& tint = tints[1];
+                const double half = settings_.thicknessA / 2;
+                if (half > grid.grain * 0.4) {
+                    for (const double side : {-half, half}) outline(meeting(centre + forward * side, right, down, forward), tint, 0.95, 1.6);
+                    // What joins the two faces, where the middle of the slab leaves the box.
+                    for (const auto& p : meeting(centre, right, down, forward)) edge(0, p - forward * half, p + forward * half, tint, 0.5, 1);
+                    outline(meeting(centre, right, down, forward), tint, 0.45, 1, 4);
+                } else
+                    outline(meeting(centre, right, down, forward), tint, 0.95, 1.8);
+                if (drag != Drag::probeTilt) handleSide = dot(forward, axesOf(0)[2]) > 0 ? -1.0 : 1.0;
+                const Vec3 tilt = tiltHandle(), twist = twistHandle();
+                const bool moving = drag == Drag::probeMove || near.what == 4, tilting = drag == Drag::probeTilt || near.what == 5, twisting = drag == Drag::probeTwist || near.what == 6;
+                edge(0, centre, tilt, white, tilting ? 1.0 : 0.75, tilting ? 2.2 : 1.5);
+                edge(0, centre, twist, tint, twisting ? 1.0 : 0.7, twisting ? 2.0 : 1.3, 3, 3);
+                if (const auto at = project(0, tilt)) ring(0, *at, tilting ? 8 : 6.5, white, 1, 1, true);
+                if (const auto at = project(0, twist)) {
+                    ring(0, *at, twisting ? 8.5 : 7, tint, 1, 2, false);
+                    ring(0, *at, 2.4, tint, 1, 1, true);
+                }
+                if (const auto at = project(0, centre)) {
+                    ring(0, *at, moving ? 10 : 8, white, 1, 2, false);
+                    ring(0, *at, 3.2, tint, 1, 1, true);
+                }
+            } else if (settings_.planes)
                 for (std::size_t cut = 0; cut < 3; ++cut) {
                     const auto [right, down, forward] = axesOf(cut + 1);
-                    // The polygon where the plane meets the box: its corners are on the edges of the box, in order around the normal.
-                    std::vector<Vec3> met;
-                    for (int a = 0; a < 8; ++a)
-                        for (const int bit : {1, 2, 4}) {
-                            if (a & bit) continue;
-                            const Vec3 p = corner(a), q = corner(a | bit);
-                            const double dp = dot(p - centre, forward), dq = dot(q - centre, forward);
-                            if ((dp < 0) != (dq < 0)) met.push_back(p + (q - p) * (dp / (dp - dq)));
-                        }
-                    if (met.size() < 3) continue;
-                    Vec3 middle;
-                    for (const auto& p : met) middle += p;
-                    middle = middle / static_cast<double>(met.size());
-                    std::ranges::sort(met, [&](const Vec3& p, const Vec3& q) { return std::atan2(dot(p - middle, down), dot(p - middle, right)) < std::atan2(dot(q - middle, down), dot(q - middle, right)); });
                     const bool lit = near.view == static_cast<int>(cut + 1) || (drag != Drag::none && dragView == cut + 1);
-                    for (std::size_t p = 0; p < met.size(); ++p) edge(0, met[p], met[(p + 1) % met.size()], tints[cut + 1], lit ? 1.0 : 0.75, lit ? 2.2 : 1.4);
+                    outline(meeting(centre, right, down, forward), tints[cut + 1], lit ? 1.0 : 0.75, lit ? 2.2 : 1.4);
                 }
         }
-        // In each cut: the two others, as a crosshair open at its centre, and their thickness as dashes.
+        // In each cut: the two others, as a crosshair open at its centre, and their thickness as dashes. The probe is alone: only
+        // where its centre is.
         constexpr std::array<std::array<std::size_t, 2>, 3> others{{{2, 3}, {1, 3}, {1, 2}}};  // the cut seen as the horizontal line, then the vertical
         for (std::size_t view = 1; view <= 3; ++view) {
             const auto& r = rects[view];
             if (r.w < 4) continue;
             const auto at = project(view, centre);
             if (!at) continue;
+            if (probing) {
+                ring(view, *at, 8, white, 0.8, 1.5, false);
+                ring(view, *at, 2.4, tints[1], 1, 1, true);
+                continue;
+            }
             const bool lit = near.view == static_cast<int>(view) && (near.what == 1 || near.what == 2);
             const double hole = 13 * ratio, opacity = lit ? 0.95 : 0.6, width = lit ? 1.8 : 1.2;
             const auto& across = tints[others[view - 1][0]];
@@ -1137,8 +1242,7 @@ class Scene final : public Backend {
                 for (const double side : {-flat, flat}) line(view, {r.x, at->y + side}, {r.x + r.w, at->y + side}, across, 0.5, 1, 5, 5);
             if (tall > 1.5)
                 for (const double side : {-tall, tall}) line(view, {at->x + side, r.y}, {at->x + side, r.y + r.h}, upright, 0.5, 1, 5, 5);
-        }
-        const auto withLabel = [&](const Note& note, std::size_t view) {
+        }        const auto withLabel = [&](const Note& note, std::size_t view) {
             const Vec3 anchor = note.kind == 1 ? (note.points[0] + note.points[1]) * 0.5 : note.kind == 3 ? note.points[0] - (note.points[2] - note.points[0]) : note.points[0];
             if (const auto at = project(view, anchor); at && rects[view].holds(at->x, at->y) && labels.size() < 96) labels.push_back({at->x / ratio, at->y / ratio, 1, note.id, static_cast<double>(view)});
         };
@@ -1294,7 +1398,8 @@ class Scene final : public Backend {
     [[nodiscard]] FrameData describeFrame(std::uint32_t width, std::uint32_t height) const {
         FrameData d;
         d.size = {f(width), f(height), 1.0F / f(width), 1.0F / f(height)};
-        d.flags = {settings_.planes ? 1.0F : 0.0F, settings_.sliceColour ? 1.0F : 0.0F, f(ratio), 0};
+        // Which cuts show in space (one bit each), the colormap of the cuts, pixels for a CSS pixel, how much a cut veils what is behind.
+        d.flags = {probing ? 1.0F : settings_.planes ? 7.0F : 0.0F, f(settings_.slicePalette), f(ratio), probing ? 0.1F : 0.05F};
         d.counts = {4, f(static_cast<double>(std::min<std::size_t>(panels.size(), 16))), 0, 0};
         d.blend[1] = f(seconds);
         d.blend[2] = f(static_cast<double>(number % 4096));
@@ -1531,6 +1636,8 @@ class Scene final : public Backend {
     double instant{0}, shownInstant{-1}, rate_{12};
     bool playing{false};
     int tool_{0};
+    bool probing{false};   ///< One cut, moved in space by its handles.
+    double handleSide{1};  ///< Of the handle that tilts the cut: on the side of its plane that faces the eye.
     Drag drag{Drag::none};
     std::size_t dragView{0};
     Vec2 last, start, pointer, toldPointer;

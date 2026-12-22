@@ -54,8 +54,8 @@ template <>
 struct webfront::bridge::Struct<vv::ViewSettings> {
     static constexpr std::string_view name = "ViewSettings";
     static constexpr auto fields =
-        std::tuple{field("render", &vv::ViewSettings::render, 0, 2),          field("palette", &vv::ViewSettings::palette, 0, 11),      field("clip", &vv::ViewSettings::clip, 0, 2),
-                   field("sliceColour", &vv::ViewSettings::sliceColour, 0, 1), field("low", &vv::ViewSettings::low, -1.0, 2.0),          field("high", &vv::ViewSettings::high, -1.0, 3.0),
+        std::tuple{field("render", &vv::ViewSettings::render, 0, 2),          field("palette", &vv::ViewSettings::palette, 0, 13),      field("clip", &vv::ViewSettings::clip, 0, 2),
+                   field("slicePalette", &vv::ViewSettings::slicePalette, 0, 13), field("low", &vv::ViewSettings::low, -1.0, 2.0),          field("high", &vv::ViewSettings::high, -1.0, 3.0),
                    field("gamma", &vv::ViewSettings::gamma, 0.2, 5.0),        field("density", &vv::ViewSettings::density, 0.02, 20.0), field("shade", &vv::ViewSettings::shade, 0.0, 1.0),
                    field("surface", &vv::ViewSettings::surface, 0.0, 1.0),    field("thicknessA", &vv::ViewSettings::thicknessA, 0.0, 1e9), field("thicknessB", &vv::ViewSettings::thicknessB, 0.0, 1e9),
                    field("thicknessC", &vv::ViewSettings::thicknessC, 0.0, 1e9), field("modeA", &vv::ViewSettings::modeA, 0, 2),         field("modeB", &vv::ViewSettings::modeB, 0, 2),
@@ -74,6 +74,11 @@ struct webfront::bridge::Struct<vv::VolumeSummary> {
                    field("highest", &vv::VolumeSummary::highest),     field("bytes", &vv::VolumeSummary::bytes),         field("reducedBy", &vv::VolumeSummary::reducedBy),
                    field("sector", &vv::VolumeSummary::sector),       field("histogram", &vv::VolumeSummary::histogram), field("facts", &vv::VolumeSummary::facts),
                    field("datasets", &vv::VolumeSummary::datasets)};
+};
+template <>
+struct webfront::bridge::Struct<vv::ColormapEntry> {
+    static constexpr std::string_view name = "ColormapEntry";
+    static constexpr auto fields = std::tuple{field("name", &vv::ColormapEntry::name), field("gradient", &vv::ColormapEntry::gradient)};
 };
 template <>
 struct webfront::bridge::Struct<vv::Annotation> {
@@ -236,11 +241,12 @@ struct Shared {
     }
 };
 
-void installCommands(App& app, Backend& backend, Page& page, Shared& shared, const std::function<void(bool)>& fullscreen) {
+void installCommands(App& app, Backend& backend, Page& page, Shared& shared, const std::function<void(bool)>& fullscreen, const std::function<void()>& ready) {
     // Only the view of this window may command the engine: a page of the browser that finds the port proves nothing.
     const auto own = webfront::callers::localClient;
-    app.cppFunction("viewer.attach", [&](App::UI ui) {
+    app.cppFunction("viewer.attach", [&, ready](App::UI ui) {
         page.attach(ui);
+        ready();  // the page is there: what hid the window while it came can go
         return backend.deviceName();
     }, own);
     app.cppFunction("viewer.catalogue", [&] { return backend.catalogue(); }, own);
@@ -280,6 +286,8 @@ void installCommands(App& app, Backend& backend, Page& page, Shared& shared, con
     app.cppFunction("viewer.preset", [&](std::string name) { backend.preset(name); }, own);
     app.cppFunction("viewer.tool", [&](int tool) { backend.tool(tool); }, own);
     app.cppFunction("viewer.modifiers", [&](int held) { backend.modifiers(held); }, own);
+    app.cppFunction("viewer.probe", [&](bool on) { backend.probe(on); }, own);
+    app.cppFunction("viewer.colormaps", [&] { return backend.colormaps(); }, own);
     app.cppFunction("viewer.play", [&](bool playing) { backend.play(playing); }, own);
     app.cppFunction("viewer.seek", [&](double instant) { backend.seek(instant); }, own);
     app.cppFunction("viewer.rate", [&](double perSecond) { backend.rate(perSecond); }, own);
@@ -495,7 +503,7 @@ int run(const Options& options) {
     App app{webfront::WebFrontConfig{.port = "0"}};
     gfx::RegionChannel<App> regions{router, [&shared] { return shared.get(); }};
     regions.install(app);
-    installCommands(app, *backend, page, shared, [&desk](bool on) { desk.fullscreen(on); });
+    installCommands(app, *backend, page, shared, [&desk](bool on) { desk.fullscreen(on); }, [&desk] { desk.uncover(); });
     app.start();
     const auto port = ServerOnly::port();
     if (port.empty()) {

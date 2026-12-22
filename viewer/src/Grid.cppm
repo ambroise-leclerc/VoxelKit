@@ -46,9 +46,11 @@ struct Grid {
 /// One instant as the card wants it: one or two bytes a sample, `from` at 0 and `to` at the largest number.
 [[nodiscard]] std::vector<std::byte> texels(const Volume& volume, std::size_t instant, bool sixteen, double from, double to);
 
-constexpr std::uint32_t paletteRows = 12;
+constexpr std::uint32_t paletteRows = 14;
 /// Rows of 256 colours with their opacity, R G B A.
 [[nodiscard]] std::vector<std::uint32_t> makePalettes();
+/// The colormaps, in the order of the rows: the name of each, and the CSS gradient that shows it.
+[[nodiscard]] std::vector<std::pair<std::string, std::string>> colormaps();
 
 /// Runs `body(first, last)` over `count` items, on every core.
 void inParallel(std::size_t count, const std::function<void(std::size_t, std::size_t)>& body);

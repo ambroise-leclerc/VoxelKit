@@ -23,9 +23,6 @@ auto typed(Sample sample, const std::byte* data, Body&& body) {
     }
 }
 
-struct Stop {
-    double at, red, green, blue, opacity;
-};
 }  // namespace
 
 void inParallel(std::size_t count, const std::function<void(std::size_t, std::size_t)>& body) {
@@ -150,35 +147,73 @@ std::vector<std::byte> texels(const Volume& volume, std::size_t instant, bool si
     return out;
 }
 
-std::vector<std::uint32_t> makePalettes() {
-    const std::array<std::vector<Stop>, paletteRows> rows{{
-        {{0, 0, 0, 0, 0}, {1, 1, 1, 1, 1}},                                                                                                                          // 0 greys
-        {{0, 0, 0, 0, 0}, {0.35, 0.32, 0.26, 0.30, 0.25}, {0.7, 0.78, 0.72, 0.64, 0.7}, {1, 1, 0.98, 0.94, 1}},                                                      // 1 bone
-        {{0, 0, 0, 0, 0}, {0.25, 0.35, 0.02, 0.04, 0.2}, {0.55, 0.95, 0.25, 0.08, 0.6}, {0.8, 1, 0.72, 0.3, 0.9}, {1, 1, 1, 0.92, 1}},                               // 2 angio
-        {{0, 0, 0, 0.02, 0}, {0.25, 0.23, 0.06, 0.44, 0.25}, {0.5, 0.71, 0.21, 0.47, 0.55}, {0.75, 0.99, 0.54, 0.38, 0.85}, {1, 0.99, 0.99, 0.75, 1}},               // 3 ember
-        {{0, 0, 0, 0, 0}, {0.3, 0.04, 0.16, 0.42, 0.25}, {0.6, 0.12, 0.56, 0.85, 0.6}, {0.85, 0.6, 0.92, 1, 0.9}, {1, 1, 1, 1, 1}},                                  // 4 ice
-        {{0, 0.27, 0, 0.33, 0}, {0.25, 0.23, 0.32, 0.55, 0.3}, {0.5, 0.13, 0.57, 0.55, 0.55}, {0.75, 0.37, 0.79, 0.38, 0.8}, {1, 0.99, 0.91, 0.14, 1}},              // 5 viridis
-        {{0, 0, 0, 0, 0}, {0.3, 0, 0.3, 0.35, 0.25}, {0.6, 0.1, 0.8, 0.6, 0.6}, {0.85, 0.75, 1, 0.5, 0.9}, {1, 1, 1, 0.9, 1}},                                       // 6 aurora
-        {{0, 0, 0, 0, 0}, {0.3, 0.25, 0.05, 0.4, 0.25}, {0.6, 0.8, 0.25, 0.75, 0.6}, {0.85, 1, 0.65, 0.85, 0.9}, {1, 1, 0.97, 1, 1}},                                // 7 orchid
-        {{0, 0, 0, 0, 0}, {0.2, 0.35, 0.12, 0.08, 0}, {0.4, 0.75, 0.32, 0.22, 0.18}, {0.6, 0.92, 0.62, 0.45, 0.35}, {0.8, 0.95, 0.9, 0.78, 0.85}, {1, 1, 1, 1, 1}},  // 8 tissue
-        {{0, 0, 0, 0, 0}, {0.35, 0.35, 0.18, 0.02, 0.25}, {0.7, 0.95, 0.68, 0.15, 0.7}, {1, 1, 0.97, 0.8, 1}},                                                       // 9 gold
-        {{0, 0.1, 0.3, 1, 1}, {0.35, 0.02, 0.05, 0.3, 0.35}, {0.5, 0, 0, 0, 0}, {0.65, 0.3, 0.03, 0.02, 0.35}, {1, 1, 0.3, 0.1, 1}},                                 // 10 two ways
-        {{0, 0.19, 0.07, 0.23, 0}, {0.2, 0.27, 0.44, 0.98, 0.3}, {0.4, 0.1, 0.84, 0.72, 0.5}, {0.6, 0.64, 0.99, 0.24, 0.7}, {0.8, 0.98, 0.6, 0.12, 0.85}, {1, 0.6, 0.05, 0.02, 1}},  // 11 spectrum
+namespace {
+/// A colormap as its authors publish it: colours at even steps, or at the places given.
+struct Colormap {
+    std::string_view name;
+    bool diverging;  ///< Its middle is the neutral value: a density is opaque at both ends.
+    std::vector<std::uint32_t> colours;  ///< 0xRRGGBB
+    std::vector<double> places;          ///< Empty: even steps.
+};
+const std::array<Colormap, paletteRows>& maps() {
+    static const std::array<Colormap, paletteRows> all{{
+        {"Gray", false, {0x000000, 0xffffff}, {}},
+        {"Gray, inverted", false, {0xffffff, 0x000000}, {}},
+        // matplotlib: bone, hot.
+        {"Bone", false, {0x000000, 0x515171, 0xa6c6c6, 0xffffff}, {0, 0.365, 0.746, 1}},
+        {"Hot", false, {0x0b0000, 0xff0000, 0xffff00, 0xffffff}, {0, 0.365, 0.746, 1}},
+        // DICOM PS3.6, B.1.1: red rises over the first half, green over the second, blue over the last quarter.
+        {"Hot Iron", false, {0x000000, 0xff0000, 0xff8000, 0xffffff}, {0, 0.5, 0.75, 1}},
+        // van der Walt, Smith and Firing: perceptually uniform.
+        {"Viridis", false, {0x440154, 0x472d7b, 0x3b528b, 0x2c728e, 0x21918c, 0x28ae80, 0x5ec962, 0xaddc30, 0xfde725}, {}},
+        {"Magma", false, {0x000004, 0x1d1147, 0x51127c, 0x832681, 0xb73779, 0xe75263, 0xfc8961, 0xfec488, 0xfcfdbf}, {}},
+        {"Inferno", false, {0x000004, 0x210c4a, 0x56106e, 0x89226a, 0xbb3754, 0xe35932, 0xf98e09, 0xf9cb35, 0xfcffa4}, {}},
+        {"Plasma", false, {0x0d0887, 0x4c02a1, 0x7e03a8, 0xa92395, 0xcc4778, 0xe56b5d, 0xf89540, 0xfdc527, 0xf0f921}, {}},
+        // Nunez, Anderton and Renslow: uniform for every colour vision.
+        {"Cividis", false, {0x00224e, 0x123570, 0x3b496c, 0x575d6d, 0x707173, 0x8a8678, 0xa59c74, 0xc3b369, 0xe1cc55, 0xfee838}, {}},
+        // Mikhailov, Google: the rainbow without its false edges.
+        {"Turbo", false, {0x30123b, 0x4662d7, 0x36aaf9, 0x1ae4b6, 0x72fe5e, 0xc7ef34, 0xfaba39, 0xf66b19, 0xca2a04, 0x7a0403}, {}},
+        {"Jet", false, {0x000080, 0x0000ff, 0x00ffff, 0xffff00, 0xff0000, 0x800000}, {0, 0.125, 0.375, 0.625, 0.875, 1}},
+        // Moreland: diverging, through a neutral grey.
+        {"Cool to warm", true, {0x3b4cc0, 0x6788ee, 0x9abbff, 0xc9d7f0, 0xdddcdc, 0xf7c4ad, 0xf4987a, 0xde6045, 0xb40426}, {}},
+        // As a colour Doppler: away in blue, towards in red, nothing in black.
+        {"Doppler", true, {0x66f0ff, 0x0a5cff, 0x001a80, 0x000000, 0x800a00, 0xff3c0a, 0xffe45c}, {}},
     }};
+    return all;
+}
+double placeOf(const Colormap& map, std::size_t stop) { return map.places.empty() ? static_cast<double>(stop) / static_cast<double>(map.colours.size() - 1) : map.places[stop]; }
+}  // namespace
+
+std::vector<std::uint32_t> makePalettes() {
     std::vector<std::uint32_t> colours(256 * paletteRows);
-    for (std::size_t row = 0; row < paletteRows; ++row)
+    for (std::size_t row = 0; row < paletteRows; ++row) {
+        const auto& map = maps()[row];
         for (std::size_t n = 0; n < 256; ++n) {
             const double at = static_cast<double>(n) / 255;
-            const auto& stops = rows[row];
             std::size_t next = 1;
-            while (next + 1 < stops.size() && stops[next].at < at) ++next;
-            const auto& a = stops[next - 1];
-            const auto& b = stops[next];
-            const double t = std::clamp((at - a.at) / std::max(b.at - a.at, 1e-9), 0.0, 1.0);
-            const auto byte = [&](double from, double to) { return static_cast<std::uint32_t>(std::clamp(std::lerp(from, to, t), 0.0, 1.0) * 255 + 0.5); };
-            colours[row * 256 + n] = byte(a.red, b.red) | byte(a.green, b.green) << 8 | byte(a.blue, b.blue) << 16 | byte(a.opacity, b.opacity) << 24;
+            while (next + 1 < map.colours.size() && placeOf(map, next) < at) ++next;
+            const double from = placeOf(map, next - 1), to = placeOf(map, next);
+            const double t = std::clamp((at - from) / std::max(to - from, 1e-9), 0.0, 1.0);
+            const auto channel = [&](int shift) {
+                const double a = (map.colours[next - 1] >> shift) & 0xFF, b = (map.colours[next] >> shift) & 0xFF;
+                return static_cast<std::uint32_t>(std::lerp(a, b, t) + 0.5);
+            };
+            // What a density lets through: nothing at the level that means nothing, all at the one that means most.
+            const double opacity = map.diverging ? std::abs(2 * at - 1) : at;
+            colours[row * 256 + n] = channel(16) | channel(8) << 8 | channel(0) << 16 | static_cast<std::uint32_t>(opacity * 255 + 0.5) << 24;
         }
+    }
     return colours;
+}
+
+std::vector<std::pair<std::string, std::string>> colormaps() {
+    std::vector<std::pair<std::string, std::string>> out;
+    for (const auto& map : maps()) {
+        std::string gradient = "linear-gradient(90deg";
+        for (std::size_t stop = 0; stop < map.colours.size(); ++stop) gradient += std::format(",#{:06x} {:.1f}%", map.colours[stop], placeOf(map, stop) * 100);
+        out.emplace_back(std::string(map.name), gradient + ")");
+    }
+    return out;
 }
 
 }  // namespace voxelkit::viewer

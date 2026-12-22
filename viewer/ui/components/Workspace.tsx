@@ -20,6 +20,14 @@ const arrange = (layout: Layout, main: number, W: number, H: number): Box[] => {
         const w = (W - g) / 2, h = (H - g) / 2;
         return [{x: 0, y: 0, w, h}, {x: w + g, y: 0, w, h}, {x: 0, y: h + g, w, h}, {x: w + g, y: h + g, w, h}];
     }
+    if (layout === 'probe') {
+        // The probe: the volume takes most of the stage, and the one cut it makes is beside it.
+        const side = Math.max(260, Math.min(W * 0.34, 560));
+        boxes[0] = {x: 0, y: 0, w: W - side - g, h: H};
+        boxes[1] = {x: W - side, y: 0, w: side, h: H};
+        for (const cut of [2, 3]) boxes[cut] = {x: W - side / 2, y: H / 2, w: 0, h: 0};
+        return boxes;
+    }
     if (layout === 'cuts') {
         const w = (W - 2 * g) / 3;
         for (let cut = 1; cut <= 3; ++cut) boxes[cut] = {x: (cut - 1) * (w + g), y: 0, w, h: H};
@@ -55,7 +63,7 @@ function View({view, box}: {view: number; box: Box}) {
             if (on) probe.current.textContent = `${number(frame[T.hoverValue])}   ·   ${frame[T.hoverI]}, ${frame[T.hoverJ]}, ${frame[T.hoverK]}`;
         }
     }), [view, unit]);
-    const big = (layout === 'space' && view === 0) || (layout === 'cut' && view === main);
+    const probing = layout === 'probe', big = (layout === 'space' && view === 0) || (layout === 'cut' && view === main) || probing;
     const grow = () => {
         if (big) set({layout: 'four'});
         else if (view === 0) set({layout: 'space'});
@@ -66,10 +74,11 @@ function View({view, box}: {view: number; box: Box}) {
         style={{'--tint': viewTints[view]} as React.CSSProperties}>
         {shown && <>
             <div className="view-head" data-webfront-region="">
-                <i />{t(viewNames[view])}
+                <i />{t(probing && view === 1 ? 'Probe' : viewNames[view])}
                 {view > 0 && thickness > 0 && <button className="chip" title={t('Thickness')} onClick={() => change({[thicknessKeys[view - 1]]: 0})}>{length(thickness, unit, 2)}</button>}
             </div>
             <button className="view-grow" data-webfront-region="" onClick={grow} title={t(big ? 'Four views' : 'Space first')}><Icon name={big ? 'four' : 'grow'} size={16} /></button>
+            {probing && view === 0 && <div className="hint">{t('Drag the centre to slide the cut, the white handle to tilt it, the ring to turn it')}</div>}
             {view > 0 && <div className="scale"><div ref={bar} /><span ref={barText} /></div>}
             <div className="probe" ref={probe} />
         </>}

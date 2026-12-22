@@ -63,9 +63,9 @@ struct FileEntry {
 
 struct ViewSettings {
     int render{0};          ///< Of the volume in space: 0 density, 1 the brightest along the ray, 2 a surface
-    int palette{0};
+    int palette{0};         ///< The colormap of the volume in space: a row of `Backend::colormaps()`.
     int clip{0};            ///< 0 the whole volume, 1 cut open by the first plane, 2 only its slab
-    int sliceColour{0};     ///< 0 the cuts in greys, 1 in the palette
+    int slicePalette{0};    ///< The colormap of the cuts, which is not that of the volume in space: a row, as `palette`.
     double low{0}, high{1};  ///< The window, as parts of the range of the samples.
     double gamma{1}, density{1}, shade{0.6}, surface{0.35};
     double thicknessA{0}, thicknessB{0}, thicknessC{0};  ///< Of each cut, in the unit of the volume; 0 is one sample.
@@ -82,6 +82,11 @@ struct Telemetry {
     double cursor{0};  ///< 0 an arrow, 1 a hand, 2 moving, 3 turning, 4 a cross
     double scaleA{1}, scaleB{1}, scaleC{1};  ///< Units of the volume for one CSS pixel of each cut.
     double resolution{1}, samples{0}, presented{0}, tool{0}, selected{0}, low{0}, high{1};
+};
+
+/// A colormap to choose: its name and the CSS gradient that shows it.
+struct ColormapEntry {
+    std::string name, gradient;
 };
 
 /// Texts of the annotations: where they are on the screen, in CSS pixels.
@@ -127,6 +132,9 @@ class Backend {
     virtual void viewpoint(const std::string& name) = 0;  ///< "reset", "front", "side", "top", "fit"
     virtual void preset(const std::string& name) = 0;     ///< "scanner", "angio", "volume", "surface"
     virtual void tool(int tool) = 0;  ///< 0 navigate, 1 window, 2 mark, 3 distance, 4 note, 5 ellipse, 6 outline, 7 turn the cut
+    /// The probe: one cut only, placed and turned by hand in the volume in space, as an ultrasound probe is on a body.
+    virtual void probe(bool on) = 0;
+    [[nodiscard]] virtual std::vector<ColormapEntry> colormaps() const = 0;
     virtual void play(bool playing) = 0;
     virtual void seek(double instant) = 0;
     virtual void rate(double instantsPerSecond) = 0;

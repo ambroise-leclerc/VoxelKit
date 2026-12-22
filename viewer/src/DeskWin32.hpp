@@ -7,6 +7,8 @@
 #include <webfront/components/graphics/Session.hpp>
 #include <webfront/frontend/WebView2Surface.hpp>
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <expected>
 #include <memory>
@@ -33,16 +35,34 @@ class Desk {
     }
     explicit Desk(std::shared_ptr<Window> w) : window(std::move(w)) {}
 
+    ~Desk() {
+        if (const HWND cover = covering.exchange(nullptr)) DestroyWindow(cover);
+    }
+    Desk(const Desk&) = delete;
+    Desk& operator=(const Desk&) = delete;
+
     /// Shows the window and proves that the page lets the scene through. Not empty: why the viewer cannot run here.
+    /// WebFront proves it by painting test colours in the window and reading them on the screen. They are not for the user to see:
+    /// until the page is drawn, the window is under a cover of the colour of the application, open only at the two points read.
     std::string prepare() {
-        using Clock = std::chrono::steady_clock;
         window->holdSurface(true);
+        cover();
         window->show();
-        for (const auto until = Clock::now() + std::chrono::milliseconds(500); Clock::now() < until;)
-            if (!window->pump()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        if (const auto proof = window->qualifyOverlay(); !proof) return proof.error();
+        settle(std::chrono::milliseconds(150));
+        auto proof = window->qualifyOverlay();
+        if (!proof && covering.load()) {
+            // The measure may read elsewhere than this cover expects: once more, in plain sight.
+            DestroyWindow(covering.exchange(nullptr));
+            settle(std::chrono::milliseconds(300));
+            proof = window->qualifyOverlay();
+        }
+        if (!proof) return proof.error();
         window->holdSurface(false);
         return {};
+    }
+    /// The page is drawn: the cover fades. Any thread.
+    void uncover() const {
+        if (const HWND cover = covering.load()) PostMessageW(cover, fadeMessage, 0, 0);
     }
     [[nodiscard]] static gfx::Request request() { return {.preferred = {gfx::Composition::overlay, gfx::Presentation::nativeTarget, gfx::InputRouting::regions}, .fallbacks = {}}; }
     /// Where the engine puts a frame, from what the window lent: its thread calls this.
@@ -118,7 +138,101 @@ class Desk {
     }
 
    private:
+    static constexpr UINT fadeMessage = WM_APP + 71;
+    static constexpr UINT_PTR fadeTimer = 1, lateTimer = 2;
+
+    void settle(std::chrono::milliseconds during) const {
+        using Clock = std::chrono::steady_clock;
+        for (const auto until = Clock::now() + during; Clock::now() < until;)
+            if (!window->pump()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    static LRESULT CALLBACK coverProcedure(HWND handle, UINT message, WPARAM wParam, LPARAM lParam) {
+        switch (message) {
+            case WM_PAINT: {
+                PAINTSTRUCT paint{};
+                const HDC context = BeginPaint(handle, &paint);
+                RECT all{};
+                GetClientRect(handle, &all);
+                const HBRUSH back = CreateSolidBrush(RGB(7, 9, 16));
+                FillRect(context, &all, back);
+                DeleteObject(back);
+                const int height = static_cast<int>(GetDpiForWindow(handle)) * 30 / 96;
+                const HFONT font = CreateFontW(-height, 0, 0, 0, FW_LIGHT, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+                const HGDIOBJ before = SelectObject(context, font);
+                SetBkMode(context, TRANSPARENT);
+                SetTextColor(context, RGB(150, 162, 186));
+                DrawTextW(context, L"VoxelKit", -1, &all, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                SelectObject(context, before);
+                DeleteObject(font);
+                EndPaint(handle, &paint);
+                return 0;
+            }
+            case WM_ERASEBKGND: return 1;
+            case WM_NCHITTEST: return HTTRANSPARENT;
+            case fadeMessage:
+                SetTimer(handle, fadeTimer, 16, nullptr);
+                return 0;
+            case WM_TIMER: {
+                if (wParam == lateTimer) {  // nothing came to lift it
+                    KillTimer(handle, lateTimer);
+                    SetTimer(handle, fadeTimer, 16, nullptr);
+                    return 0;
+                }
+                const auto left = static_cast<int>(GetWindowLongPtrW(handle, GWLP_USERDATA)) - 24;
+                if (left <= 0) {
+                    KillTimer(handle, fadeTimer);
+                    DestroyWindow(handle);
+                    return 0;
+                }
+                SetWindowLongPtrW(handle, GWLP_USERDATA, left);
+                SetLayeredWindowAttributes(handle, 0, static_cast<BYTE>(left), LWA_ALPHA);
+                return 0;
+            }
+            default: return DefWindowProcW(handle, message, wParam, lParam);
+        }
+    }
+    /// A window over the client area, owned by the application's so that it stays above it, open where `qualifyOverlay()` reads
+    /// the screen: 30 logical units from the top left corner, and 60 from the right edge at mid height.
+    void cover() {
+        const HWND top = window->nativeWindow();
+        if (!top) return;
+        const auto before = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        static const ATOM registered = [] {
+            WNDCLASSEXW kind{};
+            kind.cbSize = sizeof kind;
+            kind.lpfnWndProc = coverProcedure;
+            kind.hInstance = GetModuleHandleW(nullptr);
+            kind.lpszClassName = L"VoxelKitCover";
+            return RegisterClassExW(&kind);
+        }();
+        RECT client{};
+        POINT corner{0, 0};
+        if (registered && GetClientRect(top, &client) && ClientToScreen(top, &corner) && client.right > 0 && client.bottom > 0) {
+            const HWND handle = CreateWindowExW(WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"VoxelKitCover", L"", WS_POPUP, corner.x, corner.y, client.right, client.bottom, top, nullptr,
+                                                GetModuleHandleW(nullptr), nullptr);
+            if (handle) {
+                const double scale = static_cast<double>(GetDpiForWindow(top)) / 96.0;
+                const int controlAt = static_cast<int>(30 * scale), sceneX = (std::max)(20, static_cast<int>(client.right) - static_cast<int>(60 * scale)), sceneY = static_cast<int>(client.bottom) / 2;
+                const HRGN shape = CreateRectRgn(0, 0, client.right, client.bottom);
+                for (const auto& [x, y] : {std::pair{controlAt, controlAt}, std::pair{sceneX, sceneY}}) {
+                    const HRGN hole = CreateRectRgn(x - 3, y - 3, x + 4, y + 4);
+                    CombineRgn(shape, shape, hole, RGN_DIFF);
+                    DeleteObject(hole);
+                }
+                SetWindowRgn(handle, shape, FALSE);  // the window owns the region from here
+                SetWindowLongPtrW(handle, GWLP_USERDATA, 255);
+                SetLayeredWindowAttributes(handle, 0, 255, LWA_ALPHA);
+                SetTimer(handle, lateTimer, 12000, nullptr);
+                ShowWindow(handle, SW_SHOWNOACTIVATE);
+                UpdateWindow(handle);
+                covering = handle;
+            }
+        }
+        SetThreadDpiAwarenessContext(before);
+    }
+
     std::shared_ptr<Window> window;
+    mutable std::atomic<HWND> covering{nullptr};
     bool full{false};
     LONG_PTR style{0};
     WINDOWPLACEMENT placement{sizeof(WINDOWPLACEMENT)};

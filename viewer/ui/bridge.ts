@@ -19,13 +19,14 @@ export interface Volume {
     bytes: number; reducedBy: number; sector: boolean; histogram: number[]; facts: [string, string][]; datasets: string[];
 }
 export interface Settings {
-    render: number; palette: number; clip: number; sliceColour: number; low: number; high: number; gamma: number; density: number; shade: number; surface: number;
+    render: number; palette: number; clip: number; slicePalette: number; low: number; high: number; gamma: number; density: number; shade: number; surface: number;
     thicknessA: number; thicknessB: number; thicknessC: number; modeA: number; modeB: number; modeC: number; planes: boolean; smooth: boolean;
 }
 export const defaults: Settings = {
-    render: 0, palette: 1, clip: 0, sliceColour: 0, low: 0, high: 1, gamma: 1, density: 1, shade: 0.6, surface: 0.35,
+    render: 0, palette: 2, clip: 0, slicePalette: 0, low: 0, high: 1, gamma: 1, density: 1, shade: 0.6, surface: 0.35,
     thicknessA: 0, thicknessB: 0, thicknessC: 0, modeA: 0, modeB: 0, modeC: 0, planes: true, smooth: true,
 };
+export interface Colormap { name: string; gradient: string }
 export interface Annotation {
     id: number; kind: number; colour: number; text: string; value: number; mean: number; lowest: number; highest: number; deviation: number; samples: number;
     x: number; y: number; z: number; curve: number[];
@@ -79,6 +80,8 @@ export const viewer = {
     preset: (name: string) => call('viewer.preset', name),
     tool: (tool: number) => call('viewer.tool', tool),
     modifiers: (held: number) => call('viewer.modifiers', held),
+    probe: (on: boolean) => call('viewer.probe', on),
+    colormaps: async () => Array.from((await call<any[][]>('viewer.colormaps')) ?? []).map(named<Colormap>(['name', 'gradient'])),
     play: (playing: boolean) => call('viewer.play', playing),
     seek: (instant: number) => call('viewer.seek', instant),
     rate: (perSecond: number) => call('viewer.rate', perSecond),

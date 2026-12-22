@@ -16,6 +16,11 @@ its brightest sample, as an angiography does.*
 - **Cuts in any direction, of any thickness.** Three linked cuts turn together around a point you move. Each has its own thickness
   and shows the mean (as a scanner does), the brightest sample (as an angiography does) or the darkest. Drag a line of a cut to turn
   the two others; shift and the wheel thicken it.
+- **A cut held like a probe.** In the probe layout the volume takes most of the window and one cut is placed in it by hand, as an
+  ultrasound probe on a body: drag its centre to slide it, its white handle to tilt it, its ring to turn it. The slab it takes is
+  drawn in the volume, and what it sees is beside it.
+- **Colormaps.** The standard ones of scientific and medical imaging (Gray, Bone, Hot, Hot Iron, Viridis, Magma, Inferno, Plasma,
+  Cividis, Turbo, Jet, Cool to warm, Doppler), chosen separately for the volume in space and for the cuts.
 - **The volume in space.** Density, brightest sample or surface, with the cuts drawn in it, cut open by them if you wish. The image
   is coarse while you move and refines when you stop, so that an integrated card stays fluid.
 - **Annotations.** Marks, distances, notes with an arrow, ellipses and free outlines, drawn on the cuts and kept in the space of the
@@ -24,6 +29,8 @@ its brightest sample, as an angiography does.*
 - **Scan sectors.** Ultrasound volumes stored beam by beam are redrawn in space by the engine itself, at every frame, without a
   resampled copy.
 - **A gallery** of public volumes, fetched once from their authors when you ask for them, and two that the program computes itself.
+
+![The probe: one thick cut placed by hand in the vessels of the rat brain](docs/images/probe.jpg)
 
 ![A beating heart, with a region and the curve of its mean over the beat](docs/images/heart.jpg)
 
@@ -83,6 +90,9 @@ voxelkit brain.h5 --picture p.png the brightest sample along each column
 | Drag where the lines meet | move the three cuts |
 | Drag a line of a cut | turn the two other cuts |
 | Shift + drag in space | turn the cuts |
+| Probe: drag its centre, its white handle, its ring | slide, tilt, turn the cut |
+| Probe: click on the volume | bring the cut there |
+| Probe: Shift + wheel in space | thicken the cut |
 | Right button | brightness and contrast |
 
 `V W M D N E O R` choose the tools, `Space` plays, `←` `→` step an instant, `1 2 3` change the views, `P` saves a picture,

@@ -40,7 +40,7 @@ layout(push_constant) uniform Push {
     vec4 a, b, c, d;
 } push;
 
-const float paletteRows = 12.0;
+const float paletteRows = 14.0;
 
 float stored(vec3 at) {
     const float first = texture(volumeA, at).r;
@@ -61,8 +61,13 @@ bool within(vec3 at) {
 float windowed(float value) {
     return pow(clamp((value - frame.window.x) / max(frame.window.y - frame.window.x, 1e-5), 0.0, 1.0), frame.window.z);
 }
+/// A colour of one of the colormaps, with the opacity a density takes at that level.
+vec4 mapped(float level, float row) {
+    return texture(palettes, vec2(level * (255.0 / 256.0) + 0.5 / 256.0, (row + 0.5) / paletteRows));
+}
+/// The colormap of the volume in space.
 vec4 palette(float level) {
-    return texture(palettes, vec2(level * (255.0 / 256.0) + 0.5 / 256.0, (frame.window.w + 0.5) / paletteRows));
+    return mapped(level, frame.window.w);
 }
 /// What is seen at a place of the texture: nothing outside it.
 float seen(vec3 at) {

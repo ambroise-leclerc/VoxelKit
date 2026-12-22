@@ -29,7 +29,7 @@ void main() {
     vec4 colour = vec4(0.0);
     if (met > 0.0) {
         const float level = windowed(mode == 1 ? most : mode == 2 ? least : sum / met);
-        colour = vec4(frame.flags.y > 0.5 ? palette(level).rgb : vec3(level), 1.0);
+        colour = vec4(mapped(level, frame.flags.y).rgb, 1.0);  // the cuts have their own colormap
     }
     imageStore(target, pixel, colour);
 }

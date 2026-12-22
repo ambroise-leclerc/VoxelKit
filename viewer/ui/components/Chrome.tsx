@@ -10,7 +10,7 @@ export const tools: [string, string, string][] = [
     ['navigate', 'Navigate', 'V'], ['window', 'Window', 'W'], ['mark', 'Mark', 'M'], ['distance', 'Distance', 'D'], ['note', 'Note', 'N'], ['ellipse', 'Ellipse', 'E'],
     ['outline', 'Outline', 'O'], ['turn', 'Turn the cuts', 'R'],
 ];
-const layouts: [Layout, string, string][] = [['four', 'four', 'Four views'], ['space', 'space', 'Space first'], ['cuts', 'cuts', 'Three cuts']];
+const layouts: [Layout, string, string][] = [['four', 'four', 'Four views'], ['space', 'space', 'Space first'], ['cuts', 'cuts', 'Three cuts'], ['probe', 'probe', 'Probe']];
 
 export function Island() {
     const volume = useStore((s) => s.volume), layout = useStore((s) => s.layout), inspector = useStore((s) => s.inspector), fullscreen = useStore((s) => s.fullscreen);
@@ -107,9 +107,11 @@ const gestures: [string, string][] = [
     ['Drag in space', 'turn the volume'], ['Wheel in space', 'come closer'], ['Wheel on a cut', 'go through the volume'], ['Shift + wheel on a cut', 'thicken the cut'],
     ['Ctrl + wheel on a cut', 'magnify'], ['Click on a cut', 'bring the cuts there'], ['Drag where the lines meet', 'move the three cuts'], ['Drag a line of a cut', 'turn the two other cuts'],
     ['Shift + drag in space', 'turn the cuts'], ['Right button', 'brightness and contrast'],
+    ['Probe: drag its centre', 'slide the cut'], ['Probe: drag the white handle', 'tilt the cut'], ['Probe: drag the ring', 'turn the cut on itself'], ['Probe: click on the volume', 'bring the cut there'],
+    ['Probe: Shift + wheel in space', 'thicken the cut'],
 ];
 const keys: [string, string][] = [
-    ['V W M D N E O R', 'tools'], ['Space', 'play and pause'], ['← →', 'one instant'], ['1 2 3', 'views'], ['P', 'picture'], ['F', 'full screen'], ['G', 'gallery'], ['Tab', 'hide the interface'], ['H', 'this help'],
+    ['V W M D N E O R', 'tools'], ['Space', 'play and pause'], ['← →', 'one instant'], ['1 2 3 4', 'views'], ['P', 'picture'], ['F', 'full screen'], ['G', 'gallery'], ['Tab', 'hide the interface'], ['H', 'this help'],
 ];
 export function Help() {
     const help = useStore((s) => s.help);
