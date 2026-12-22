@@ -57,7 +57,7 @@ ctest --test-dir build
 ```
 
 The viewer runs on Windows for now (Win32, WebView2 and Vulkan). The library and the command line are written to be portable, and
-`-DVOXELKIT_BUILD_VIEWER=OFF` builds them alone; so far they have only been built and tested with MSVC.
+`-DVOXELKIT_BUILD_VIEWER=OFF` builds them alone: they are built and tested with MSVC on Windows and with GCC 16.1 on Linux.
 
 ## Use
 
