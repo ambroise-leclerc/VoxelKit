@@ -78,13 +78,19 @@ Statistics measure(const Volume& volume) {
     std::ranges::sort(sorted, std::greater{});
     const double top = static_cast<double>(std::max<std::size_t>(sorted[1], 1));
     for (std::size_t b = 0; b < 256; ++b) s.histogram[b] = static_cast<float>(std::min(1.0, static_cast<double>(counts[b]) / top));
+    // When one value holds most of the volume, it is the emptiness around the subject: the window is that of the rest.
+    const auto most = static_cast<std::size_t>(std::ranges::max_element(counts) - counts.begin());
+    if (counts[most] * 5 > values.size() * 2) {
+        const auto kept = std::ranges::remove_if(values, [&](float v) { return static_cast<std::size_t>((static_cast<double>(v) - s.lowest) * scale) == most; });
+        if (static_cast<std::size_t>(kept.begin() - values.begin()) >= 64) values.erase(kept.begin(), values.end());
+    }
     const auto nth = [&](double part) {
         const auto at = values.begin() + static_cast<std::ptrdiff_t>(std::min(values.size() - 1, static_cast<std::size_t>(part * static_cast<double>(values.size()))));
         std::nth_element(values.begin(), at, values.end());
         return static_cast<double>(*at);
     };
     s.low = nth(0.005);
-    s.high = nth(0.999);
+    s.high = nth(0.998);
     if (!(s.high > s.low)) s.low = s.lowest, s.high = s.highest;
     return s;
 }

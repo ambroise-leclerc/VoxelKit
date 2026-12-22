@@ -1,0 +1,36 @@
+#version 450
+// Draws one stroke of an annotation, a crosshair or the outline of a cut over the views: a segment, a ring or a disc, clipped to
+// the view it belongs to. Each stroke is a dispatch over the pixels it may touch.
+layout(local_size_x = 8, local_size_y = 8) in;
+#include "frame.glsl"
+layout(set = 0, binding = 9, rgba8) uniform image2D target;
+
+void main() {
+    // a: both ends of a segment, or the centre and the radius. b: the colour. c: kind, width, dash, gap. d: the view, as two corners.
+    const int kind = int(push.c.x);
+    const float width = push.c.y, reach = width * 0.5 + 2.0;
+    const vec2 corner = kind == 0 ? floor(min(push.a.xy, push.a.zw) - reach) : floor(push.a.xy - push.a.z - reach);
+    const ivec2 pixel = ivec2(corner) + ivec2(gl_GlobalInvocationID.xy);
+    const vec2 at = vec2(pixel) + 0.5;
+    if (at.x < push.d.x || at.y < push.d.y || at.x > push.d.z || at.y > push.d.w || pixel.x < 0 || pixel.y < 0 || pixel.x >= int(frame.size.x) || pixel.y >= int(frame.size.y)) return;
+
+    float cover = 0.0, halo = 0.0;
+    if (kind == 0) {
+        const vec2 along = push.a.zw - push.a.xy, from = at - push.a.xy;
+        const float span = max(dot(along, along), 1e-6), part = clamp(dot(from, along) / span, 0.0, 1.0);
+        const float away = length(from - along * part);
+        cover = clamp(width * 0.5 - away + 0.5, 0.0, 1.0);
+        halo = clamp(width * 0.5 + 1.5 - away, 0.0, 1.0);
+        if (push.c.z > 0.0 && mod(part * sqrt(span), push.c.z + push.c.w) > push.c.z) cover = halo = 0.0;
+    } else {
+        const float away = length(at - push.a.xy) - push.a.z;
+        cover = kind == 1 ? clamp(width * 0.5 - abs(away) + 0.5, 0.0, 1.0) : clamp(0.5 - away, 0.0, 1.0);
+        halo = kind == 1 ? clamp(width * 0.5 + 1.5 - abs(away), 0.0, 1.0) : clamp(2.0 - away, 0.0, 1.0);
+    }
+    if (halo <= 0.0) return;
+    vec4 under = imageLoad(target, pixel);
+    // A dark edge keeps a stroke readable over bright tissue.
+    under.rgb *= 1.0 - 0.5 * halo * push.b.a * (1.0 - cover);
+    under.rgb = mix(under.rgb, push.b.rgb, cover * push.b.a);
+    imageStore(target, pixel, under);
+}

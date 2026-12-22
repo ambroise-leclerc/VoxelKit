@@ -1,0 +1,37 @@
+#version 450
+// The image the window shows: the scene, and under each panel of the page the same scene blurred and bent as thick glass would.
+layout(local_size_x = 8, local_size_y = 8) in;
+#include "frame.glsl"
+layout(set = 0, binding = 9, rgba8) uniform image2D target;
+
+void main() {
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (pixel.x >= int(frame.size.x) || pixel.y >= int(frame.size.y)) return;
+    const vec2 at = vec2(pixel) + 0.5;
+    // push.a: the part of each source that holds an image.
+    vec3 colour = textureLod(source0, at * frame.size.zw * push.a.xy, 0.0).rgb;
+    const float ratio = frame.flags.z;
+    const int panels = int(frame.counts.y);
+    for (int i = 0; i < panels; ++i) {
+        const vec4 rect = frame.panels[i * 3] * ratio, shape = frame.panels[i * 3 + 1], tint = frame.panels[i * 3 + 2];
+        const vec2 halfSize = rect.zw * 0.5, centre = rect.xy + halfSize, from = at - centre;
+        const float radius = min(shape.x * ratio, min(halfSize.x, halfSize.y));
+        const float distance_ = roundedBox(from, halfSize, radius);
+        if (distance_ > 0.5) {
+            colour *= 1.0 - 0.30 * shape.w * exp(-distance_ * 0.045 / ratio) * step(distance_, 90.0 * ratio);
+            continue;
+        }
+        // Near its edge the glass is a lens: what is behind is pulled towards the middle.
+        const float edge = clamp(1.0 + distance_ / (26.0 * ratio), 0.0, 1.0);
+        const vec2 bent = at - normalize(from + 1e-4) * edge * edge * edge * shape.z * ratio;
+        vec3 behind = textureLod(source1, bent * frame.size.zw * push.a.zw, 0.0).rgb;
+        behind = mix(vec3(dot(behind, vec3(0.299, 0.587, 0.114))), behind, 1.25);
+        vec3 glass = mix(behind, tint.rgb, tint.a) + 0.035 * (1.0 - at.y * frame.size.w);
+        const float rim = smoothstep(2.4 * ratio, 0.0, -distance_);
+        const float lit = clamp(0.55 - 0.9 * dot(normalize(from + 1e-4), normalize(vec2(0.5, 0.86))), 0.0, 1.0);
+        glass += rim * (0.05 + 0.30 * lit);
+        colour = mix(colour, glass, clamp(0.5 - distance_, 0.0, 1.0) * shape.w);
+    }
+    colour += (hash(at + frame.blend.z) - 0.5) / 255.0;
+    imageStore(target, pixel, vec4(colour, 1.0));
+}

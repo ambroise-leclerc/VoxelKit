@@ -1,0 +1,35 @@
+#version 450
+// A cut: for each pixel, the samples met through the thickness of the slab along its normal, as their mean (what a scanner shows),
+// their brightest (an angiography) or their darkest (airways).
+layout(local_size_x = 8, local_size_y = 8) in;
+#include "frame.glsl"
+layout(set = 0, binding = 8, rgba16f) uniform image2D target;
+
+void main() {
+    const View view = frame.views[int(push.a.x)];
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (pixel.x >= int(view.rect.z) || pixel.y >= int(view.rect.w)) return;
+    const vec2 from = (vec2(pixel) + 0.5 - view.rect.zw * 0.5) * view.origin.w;
+    const vec3 centre = view.origin.xyz + view.right.xyz * from.x + view.down.xyz * from.y;
+    const float thickness = view.right.w;
+    const int mode = int(view.down.w);
+    const int count = thickness <= 0.0 ? 1 : clamp(int(ceil(thickness / (frame.extent.w * 0.5))) + 1, 2, 256);
+    const vec3 start = centre - view.forward.xyz * thickness * 0.5, pace = count > 1 ? view.forward.xyz * (thickness / float(count - 1)) : vec3(0.0);
+
+    float sum = 0.0, most = 0.0, least = 1.0, met = 0.0;
+    for (int i = 0; i < count; ++i) {
+        const vec3 at = place(start + pace * float(i));
+        if (!within(at)) continue;
+        const float value = stored(at);
+        sum += value;
+        most = max(most, value);
+        least = min(least, value);
+        met += 1.0;
+    }
+    vec4 colour = vec4(0.0);
+    if (met > 0.0) {
+        const float level = windowed(mode == 1 ? most : mode == 2 ? least : sum / met);
+        colour = vec4(frame.flags.y > 0.5 ? palette(level).rgb : vec3(level), 1.0);
+    }
+    imageStore(target, pixel, colour);
+}

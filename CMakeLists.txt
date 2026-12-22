@@ -37,6 +37,12 @@ if(NOT VOXELKIT_HAS_IMPORT_STD)
         "It needs the Ninja generator and MSVC 19.50, GCC 16.1, or Clang 20 or later with libc++.")
 endif()
 
+# The sources are UTF-8, and so are the texts they hold. For every target, the standard library's module included: MSVC refuses
+# to import a module built with another character set.
+if(MSVC)
+    string(APPEND CMAKE_CXX_FLAGS " /utf-8")
+endif()
+
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(StandardProjectSettings)
 include(PreventInSourceBuilds)

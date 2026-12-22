@@ -1,0 +1,26 @@
+#version 450
+// One step of the blur under the glass of the page: an image half as large, or twice as large, each a little softer.
+layout(local_size_x = 8, local_size_y = 8) in;
+#include "frame.glsl"
+layout(set = 0, binding = 9, rgba8) uniform image2D target;
+
+void main() {
+    const ivec2 size = imageSize(target), pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (pixel.x >= size.x || pixel.y >= size.y) return;
+    // push.a: the part of the source that holds an image, then the size of a texel of it.
+    const vec2 uv = (vec2(pixel) + 0.5) / vec2(size) * push.a.xy, texel = push.a.zw;
+    vec4 sum;
+    if (push.b.x < 0.5) {
+        sum = textureLod(source0, uv, 0.0) * 4.0;
+        sum += textureLod(source0, uv + texel * vec2(-1, -1), 0.0) + textureLod(source0, uv + texel * vec2(1, -1), 0.0);
+        sum += textureLod(source0, uv + texel * vec2(-1, 1), 0.0) + textureLod(source0, uv + texel * vec2(1, 1), 0.0);
+        sum /= 8.0;
+    } else {
+        sum = textureLod(source0, uv + texel * vec2(-2, 0), 0.0) + textureLod(source0, uv + texel * vec2(2, 0), 0.0);
+        sum += textureLod(source0, uv + texel * vec2(0, -2), 0.0) + textureLod(source0, uv + texel * vec2(0, 2), 0.0);
+        sum += (textureLod(source0, uv + texel * vec2(-1, -1), 0.0) + textureLod(source0, uv + texel * vec2(1, -1), 0.0)) * 2.0;
+        sum += (textureLod(source0, uv + texel * vec2(-1, 1), 0.0) + textureLod(source0, uv + texel * vec2(1, 1), 0.0)) * 2.0;
+        sum /= 12.0;
+    }
+    imageStore(target, pixel, sum);
+}

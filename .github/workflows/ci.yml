@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+env:
+  CMAKE_VERSION: "4.2.3"
+
+jobs:
+  linux:
+    name: Linux, GCC 16.1, library and tests
+    runs-on: ubuntu-latest
+    container: gcc:16.1.0
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the tools
+        run: |
+          apt-get update
+          apt-get install -y ninja-build wget git
+          wget -q -O- "https://github.com/Kitware/CMake/releases/download/v${CMAKE_VERSION}/cmake-${CMAKE_VERSION}-linux-x86_64.tar.gz" | tar xz -C /opt
+          echo "/opt/cmake-${CMAKE_VERSION}-linux-x86_64/bin" >> "$GITHUB_PATH"
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DVOXELKIT_BUILD_VIEWER=OFF
+      - name: Build
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure

@@ -1,0 +1,173 @@
+#version 450
+// The volume in space: a ray for each pixel, marched through the samples. Three ways of seeing: a density that light crosses, the
+// brightest sample met (what an angiography shows), or the first surface. The cuts are drawn where the ray crosses them.
+layout(local_size_x = 8, local_size_y = 8) in;
+#include "frame.glsl"
+layout(set = 0, binding = 8, rgba16f) uniform image2D target;
+
+float level(vec3 world) {
+    return seen(place(world));
+}
+/// How the samples rise around a point, in the space of the volume: a sector or uneven spacings bend nothing.
+vec3 slope(vec3 world, float reach) {
+    return vec3(level(world + vec3(reach, 0, 0)) - level(world - vec3(reach, 0, 0)), level(world + vec3(0, reach, 0)) - level(world - vec3(0, reach, 0)),
+                level(world + vec3(0, 0, reach)) - level(world - vec3(0, 0, reach)));
+}
+
+/// Keeps of [near, far] the part where `side * dot(p - centre, normal) <= limit`.
+void keep(vec3 eye, vec3 ray, vec3 normal, float side, float limit, inout float near, inout float far) {
+    const float at = side * dot(eye - frame.cutCentre.xyz, normal) - limit, along = side * dot(ray, normal);
+    if (abs(along) < 1e-6) {
+        if (at > 0.0) far = near - 1.0;
+    } else if (along < 0.0) near = max(near, at / -along);
+    else far = min(far, -at / along);
+}
+
+void main() {
+    const View view = frame.views[int(push.a.x)];
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    const vec2 drawn = max(floor(view.rect.zw * view.shape.z), vec2(1.0));
+    if (pixel.x >= int(drawn.x) || pixel.y >= int(drawn.y)) return;
+    const float gathered = view.shape.w, number = frame.blend.z;
+    const vec2 jitter = gathered > 0.0 ? vec2(hash(vec2(number, 7.0)), hash(vec2(3.0, number))) - 0.5 : vec2(0.0);
+    const vec2 uv = (vec2(pixel) + 0.5 + jitter) / drawn * 2.0 - 1.0;
+    const vec3 eye = view.origin.xyz;
+    const vec3 ray = normalize(view.forward.xyz + view.right.xyz * (uv.x * view.origin.w * drawn.x / drawn.y) + view.down.xyz * (uv.y * view.origin.w));
+
+    // Where the ray is inside the box of the volume.
+    const vec3 extent = frame.extent.xyz, turned = 1.0 / ray;
+    const vec3 first = -eye * turned, second = (extent - eye) * turned;
+    const vec3 low = min(first, second), high = max(first, second);
+    float near = max(max(low.x, low.y), max(low.z, 0.0)), far = min(min(high.x, high.y), high.z);
+    const float inBox = near, outBox = far;
+    const int clip = int(frame.blend.w);
+    const vec3 normal = frame.cutZ.xyz;
+    const float facing = sign(dot(eye - frame.cutCentre.xyz, normal));
+    if (clip == 1) keep(eye, ray, normal, facing, 0.0, near, far);
+    else if (clip == 2) {
+        const float reach = max(frame.cutZ.w, frame.extent.w) * 0.5;
+        keep(eye, ray, normal, 1.0, reach, near, far);
+        keep(eye, ray, normal, -1.0, reach, near, far);
+    }
+
+    // The cuts the ray crosses inside the volume.
+    vec3 crossings = vec3(1e30);
+    if (frame.flags.x > 0.5) {
+        const vec3 normals[3] = vec3[3](frame.cutZ.xyz, frame.cutY.xyz, frame.cutX.xyz);
+        for (int i = 0; i < 3; ++i) {
+            const float along = dot(ray, normals[i]);
+            if (abs(along) < 1e-5) continue;
+            const float t = dot(frame.cutCentre.xyz - eye, normals[i]) / along;
+            if (t > inBox && t < outBox) crossings[i] = t;
+        }
+    }
+    const vec3 tints[3] = vec3[3](frame.views[1].tint.rgb, frame.views[2].tint.rgb, frame.views[3].tint.rgb);
+    const float veil = 0.05;
+
+    vec4 colour = vec4(0.0);
+    if (far > near) {
+        const int mode = int(frame.look.x);
+        const float span = far - near, grain = frame.extent.w;
+        const float pace = max(grain * (gathered > 0.0 ? 0.6 : 0.9), span / (gathered > 0.0 ? 640.0 : 300.0));
+        const int steps = int(span / pace) + 1;
+        float t = near + pace * hash(vec2(pixel) + number * vec2(37.7, 23.3));
+        const vec3 light = normalize(-view.forward.xyz - view.down.xyz * 0.5 - view.right.xyz * 0.4);
+
+        if (mode == 1) {
+            float best = 0.0, where = near;
+            for (int i = 0; i < steps && t < far; ++i, t += pace) {
+                const float value = level(eye + ray * t);
+                if (value > best) {
+                    best = value;
+                    where = t;
+                    if (best > 0.995) break;
+                }
+            }
+            const float depth = clamp((where - inBox) / max(outBox - inBox, 1e-5), 0.0, 1.0);
+            const float shown = smoothstep(0.0, 0.08, best);
+            colour = vec4(palette(best).rgb * (1.0 - 0.45 * depth) * shown, shown);
+            for (int i = 0; i < 3; ++i)
+                if (crossings[i] < 1e29) colour += vec4(tints[i] * veil, veil) * (1.0 - colour.a * 0.5);
+        } else if (mode == 2) {
+            const float wanted = frame.look.w;
+            float before = t;
+            bool hit = false;
+            for (int i = 0; i < steps && t < far; ++i, t += pace) {
+                if (level(eye + ray * t) >= wanted) {
+                    hit = true;
+                    break;
+                }
+                before = t;
+            }
+            float through = 1.0;
+            for (int i = 0; i < 3; ++i)
+                if (crossings[i] < (hit ? t : 1e29)) {
+                    colour.rgb += tints[i] * veil * through;
+                    through *= 1.0 - veil;
+                }
+            if (hit) {
+                float inside = t, outside = before;
+                for (int i = 0; i < 5; ++i) {
+                    const float middle = 0.5 * (inside + outside);
+                    if (level(eye + ray * middle) >= wanted) inside = middle;
+                    else outside = middle;
+                }
+                const vec3 at = eye + ray * inside;
+                // A surface cut open shows the plane of the cut, not a slope of the samples.
+                const bool opened = clip > 0 && inside - near < pace * 1.5 && near > inBox + pace * 0.5;
+                vec3 n = opened ? normal * facing : -normalize(slope(at, grain) + 1e-6);
+                if (dot(n, ray) > 0.0) n = -n;
+                float open = 0.0;
+                for (int i = 1; i <= 3; ++i) open += level(at + n * grain * float(i) * 2.0) < wanted ? 1.0 : 0.0;
+                const float lit = max(dot(n, light), 0.0), shine = pow(max(dot(n, normalize(light - ray)), 0.0), 40.0);
+                const float rim = pow(1.0 - max(dot(n, -ray), 0.0), 3.0);
+                const vec3 base = opened ? palette(level(at + ray * grain)).rgb : palette(0.55 + 0.4 * level(at - n * grain * 2.0)).rgb;
+                const vec3 shaded = base * (0.16 + 0.84 * lit) * mix(0.45, 1.0, open / 3.0) + vec3(shine * 0.35) + frame.views[0].tint.rgb * rim * 0.22;
+                colour.rgb += (opened ? base : mix(base, shaded, clamp(frame.look.z * 1.4, 0.0, 1.0))) * through;
+                through = 0.0;
+            }
+            colour.a = 1.0 - through;
+        } else {
+            float through = 1.0;
+            vec3 sum = vec3(0.0);
+            vec3 next = crossings;
+            const float thick = frame.look.y * pace / grain;
+            for (int i = 0; i < steps && t < far && through > 0.02; ++i, t += pace) {
+                for (int k = 0; k < 3; ++k)
+                    if (next[k] <= t) {
+                        sum += tints[k] * veil * through;
+                        through *= 1.0 - veil;
+                        next[k] = 1e30;
+                    }
+                const vec3 at = eye + ray * t;
+                const float value = level(at);
+                if (value < 0.004) continue;
+                const vec4 tone = palette(value);
+                const float alpha = 1.0 - exp(-tone.a * tone.a * thick * 0.9);
+                if (alpha < 0.002) continue;
+                vec3 lit = tone.rgb;
+                if (frame.look.z > 0.01 && alpha > 0.02) {
+                    const vec3 rise = slope(at, grain);
+                    const float steep = length(rise);
+                    const vec3 n = rise / max(steep, 1e-6);
+                    const float towards = abs(dot(n, light)), shine = pow(abs(dot(n, normalize(light - ray))), 24.0);
+                    const float sure = smoothstep(0.0, 0.05, steep) * frame.look.z;
+                    lit = mix(lit, lit * (0.22 + 0.9 * towards) + vec3(shine * 0.22), sure);
+                }
+                sum += lit * alpha * through;
+                through *= 1.0 - alpha;
+            }
+            for (int k = 0; k < 3; ++k)
+                if (next[k] < 1e29) {
+                    sum += tints[k] * veil * through;
+                    through *= 1.0 - veil;
+                }
+            colour = vec4(sum, 1.0 - through);
+        }
+    } else
+        for (int i = 0; i < 3; ++i)
+            if (crossings[i] < 1e29) colour += vec4(tints[i] * veil, veil);
+
+    if (gathered > 0.0) colour = mix(imageLoad(target, pixel), colour, 1.0 / (gathered + 1.0));
+    imageStore(target, pixel, colour);
+}
