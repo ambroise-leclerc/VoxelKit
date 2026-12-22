@@ -56,6 +56,11 @@ target_compile_features(project_options INTERFACE cxx_std_23)
 add_library(project_warnings INTERFACE)
 set_project_warnings(project_warnings)
 enable_sanitizers(project_options)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    # GCC 16 takes the control block of a make_shared for another type once the standard library's module is inlined, and
+    # reports its destruction as out of bounds: the warning stays, without failing the build.
+    target_compile_options(project_warnings INTERFACE -Wno-error=array-bounds)
+endif()
 
 option(VOXELKIT_BUILD_VIEWER "Build the interactive viewer: a Vulkan engine under a WebFront interface" ON)
 
