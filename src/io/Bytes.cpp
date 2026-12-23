@@ -42,7 +42,7 @@ struct Mapping {
 }  // namespace
 
 Result<Buffer> mapFile(const std::filesystem::path& path) {
-    auto held = std::make_shared<Mapping>();
+    const std::shared_ptr<Mapping> held(new Mapping);  // not make_shared: see Buffer::own
 #ifdef _WIN32
     held->file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (held->file == INVALID_HANDLE_VALUE) return fail("{} cannot be opened", path.string());

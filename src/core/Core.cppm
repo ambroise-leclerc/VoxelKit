@@ -25,7 +25,8 @@ struct Buffer {
     std::span<const std::byte> bytes;
 
     [[nodiscard]] static Buffer own(std::vector<std::byte> data) {
-        auto held = std::make_shared<const std::vector<std::byte>>(std::move(data));
+        // Not make_shared: GCC 16 takes its control block for another type once it is seen as a `const void`, and warns of it.
+        const std::shared_ptr<const std::vector<std::byte>> held(new std::vector<std::byte>(std::move(data)));
         return {held, std::span<const std::byte>(*held)};
     }
 };
