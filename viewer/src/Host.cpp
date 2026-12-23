@@ -241,12 +241,11 @@ struct Shared {
     }
 };
 
-void installCommands(App& app, Backend& backend, Page& page, Shared& shared, const std::function<void(bool)>& fullscreen, const std::function<void()>& ready) {
+void installCommands(App& app, Backend& backend, Page& page, Shared& shared, const std::function<void(bool)>& fullscreen) {
     // Only the view of this window may command the engine: a page of the browser that finds the port proves nothing.
     const auto own = webfront::callers::localClient;
-    app.cppFunction("viewer.attach", [&, ready](App::UI ui) {
+    app.cppFunction("viewer.attach", [&](App::UI ui) {
         page.attach(ui);
-        ready();  // the page is there: what hid the window while it came can go
         return backend.deviceName();
     }, own);
     app.cppFunction("viewer.catalogue", [&] { return backend.catalogue(); }, own);
@@ -503,7 +502,7 @@ int run(const Options& options) {
     App app{webfront::WebFrontConfig{.port = "0"}};
     gfx::RegionChannel<App> regions{router, [&shared] { return shared.get(); }};
     regions.install(app);
-    installCommands(app, *backend, page, shared, [&desk](bool on) { desk.fullscreen(on); }, [&desk] { desk.uncover(); });
+    installCommands(app, *backend, page, shared, [&desk](bool on) { desk.fullscreen(on); });
     app.start();
     const auto port = ServerOnly::port();
     if (port.empty()) {
