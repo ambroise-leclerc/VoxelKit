@@ -241,11 +241,12 @@ struct Shared {
     }
 };
 
-void installCommands(App& app, Backend& backend, Page& page, Shared& shared, const std::function<void(bool)>& fullscreen) {
+void installCommands(App& app, Backend& backend, Page& page, Shared& shared, const std::function<void(bool)>& fullscreen, const std::function<void()>& ready) {
     // Only the view of this window may command the engine: a page of the browser that finds the port proves nothing.
     const auto own = webfront::callers::localClient;
-    app.cppFunction("viewer.attach", [&](App::UI ui) {
+    app.cppFunction("viewer.attach", [&, ready](App::UI ui) {
         page.attach(ui);
+        ready();  // the page is there: what covered the window while it came can go
         return backend.deviceName();
     }, own);
     app.cppFunction("viewer.catalogue", [&] { return backend.catalogue(); }, own);
@@ -482,13 +483,15 @@ int run(const Options& options) {
         std::cerr << "The viewer cannot open a window: " << error.what() << '\n';
         return 77;
     }
+    // The window first, under its cover: the user sees the application before anything is measured or made.
+    Desk desk{window};
+    desk.cover();
     std::string why;
     const auto backend = Backend::create(why);
     if (!why.empty()) {
         std::cerr << "The viewer cannot start: " << why << ".\n";
         return 77;
     }
-    Desk desk{window};
     if (why = desk.prepare(); !why.empty()) {
         std::cerr << "This display cannot draw the interface over the scene: " << why << '\n';
         return 77;
@@ -502,7 +505,7 @@ int run(const Options& options) {
     App app{webfront::WebFrontConfig{.port = "0"}};
     gfx::RegionChannel<App> regions{router, [&shared] { return shared.get(); }};
     regions.install(app);
-    installCommands(app, *backend, page, shared, [&desk](bool on) { desk.fullscreen(on); });
+    installCommands(app, *backend, page, shared, [&desk](bool on) { desk.fullscreen(on); }, [&desk] { desk.uncover(); });
     app.start();
     const auto port = ServerOnly::port();
     if (port.empty()) {
