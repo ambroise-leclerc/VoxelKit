@@ -33,7 +33,7 @@ endif()
 
 # WebFront: its native rendering surfaces lend the engine the window, and draw the page over it.
 # -DCPM_WebFront_SOURCE=/path/to/WebFront builds against a local checkout.
-set(VOXELKIT_WEBFRONT_TAG c419cb2c03682fb14dcd521dd2e3ccce6e1da27d CACHE STRING "Commit or tag of WebFront")
+set(VOXELKIT_WEBFRONT_TAG 5d631e4c2e6c728e356565032ef21364875868f3 CACHE STRING "Commit or tag of WebFront")
 CPMAddPackage(
     NAME WebFront
     GITHUB_REPOSITORY BareNative/WebFront

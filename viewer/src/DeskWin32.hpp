@@ -11,6 +11,7 @@
 #include <atomic>
 #include <chrono>
 #include <expected>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
@@ -43,6 +44,10 @@ class Desk {
         options.height = height;
         options.layout = webfront::frontend::win32surface::Layout::overlay;
         options.background = 0x070910;  // of the page, so that the window is the application's from its first image
+        // A folder that stays: WebFront keeps there the proof of `qualifyOverlay()`, and the next starts measure nothing.
+        wchar_t local[MAX_PATH]{};
+        if (const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH); length > 0 && length < MAX_PATH)
+            options.profileFolder = std::filesystem::path(local) / "VoxelKit" / "WebView2";
         return Window::create(options);
     }
     explicit Desk(std::shared_ptr<Window> w) : window(std::move(w)) {}
@@ -54,8 +59,9 @@ class Desk {
     Desk& operator=(const Desk&) = delete;
 
     /// Shows the window and proves that the page lets the scene through. Not empty: why the viewer cannot run here.
-    /// WebFront proves it by painting small squares of test colours in the window and reading two points of them on the screen,
-    /// for about three seconds. They are not for the user to see: `cover()` hides them.
+    /// WebFront proves it once for a configuration of the machine, by painting small squares of test colours in the window and
+    /// reading two points of them on the screen. They are not for the user to see: `cover()` hides them. The next starts take
+    /// the proof back from the profile folder, and nothing is painted.
     std::string prepare(Backend&) {
         window->holdSurface(true);
         window->show();
