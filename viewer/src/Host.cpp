@@ -1,11 +1,15 @@
 // The window of the viewer: it lends its surface to the engine through WebFront, and the page is drawn over it. What depends on
-// the system is in DeskWin32.hpp.
+// the system is in DeskWin32.hpp and in DeskGtk.hpp.
 // This unit includes WebFront and knows nothing of the modules: see Backend.hpp.
 #include "../Viewer.hpp"
 #include "Backend.hpp"
 #include "Interface.hpp"
 
+#ifdef _WIN32
 #include "DeskWin32.hpp"
+#else
+#include "DeskGtk.hpp"
+#endif
 
 #include <webfront/Callers.hpp>
 #include <webfront/WebFront.hpp>
@@ -152,24 +156,26 @@ PointerInput translate(const gfx::SceneInput& input) {
     return out;
 }
 
+/// The keys held with an input, as the engine counts them: 1 shift, 2 control, 4 alt.
+int heldWith(const gfx::SceneInput& input) {
+    const auto held = std::visit([](const auto& of) { return of.event.modifiers; }, input);
+    return ((held & gfx::modifier::shift) ? 1 : 0) | ((held & gfx::modifier::control) ? 2 : 0) | ((held & gfx::modifier::alt) ? 4 : 0);
+}
+
 /// The thread of the engine: it borrows the surface, draws and waits for nothing of the page.
 class Loop {
    public:
-    /// eadKeys: false when a scenario plays, which says itself which keys are held.
-    Loop(gfx::Surface s, Backend& b, gfx::SceneInputQueue& q, bool readKeys) : surface(std::move(s)), backend(b), queue(q), keys(readKeys), worker([this](const std::stop_token& stop) { run(stop); }) {}
+    /// readKeys: false when a scenario plays, which says itself which keys are held.
+    Loop(gfx::Surface s, Backend& b, gfx::SceneInputQueue& q, const Desk& d, bool readKeys)
+        : surface(std::move(s)), backend(b), queue(q), desk(d), keys(readKeys), worker([this](const std::stop_token& stop) { run(stop); }) {}
     void stop() {
         worker.request_stop();
         if (worker.joinable()) worker.join();
     }
 
    private:
-    static int heldKeys() {
-        const auto down = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
-        return (down(VK_SHIFT) ? 1 : 0) | (down(VK_CONTROL) ? 2 : 0) | (down(VK_MENU) ? 4 : 0);
-    }
     void run(const std::stop_token& stop) {
-        // The window counts in pixels of its monitor; a thread that does not is given a surface of another size, stretched to fit.
-        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        Desk::drawingThread();
         std::uint64_t seen = 0;
         auto next = Clock::now();
         while (!stop.stop_requested()) {
@@ -183,10 +189,13 @@ class Loop {
             }
             const auto geometry = surface.snapshot().geometry;
             const auto pixels = geometry ? geometry->pixels() : gfx::PixelRect{};
-            // The pointers and wheels of the scene come without the keys held with them: they are read from the keyboard itself.
-            if (keys) backend.modifiers(GetForegroundWindow() == GetAncestor(static_cast<HWND>(lease->native()), GA_ROOT) ? heldKeys() : 0);
-            for (const auto& input : queue.drain()) backend.input(translate(input));
-            const Present present = Desk::present(lease->native());
+            // Where the pointers and wheels of the scene come without the keys held with them, they are read from the keyboard itself.
+            if (keys && Desk::readsKeys) backend.modifiers(Desk::heldKeys(lease->native()));
+            for (const auto& input : queue.drain()) {
+                if (keys && !Desk::readsKeys) backend.modifiers(heldWith(input));
+                backend.input(translate(input));
+            }
+            const Present present = desk.present(lease->native());
             if (pixels.width > 0 && pixels.height > 0)
                 static_cast<void>(backend.frame(static_cast<std::uint32_t>(pixels.width), static_cast<std::uint32_t>(pixels.height), geometry->scale, present));
             lease->release();
@@ -201,6 +210,7 @@ class Loop {
     gfx::Surface surface;
     Backend& backend;
     gfx::SceneInputQueue& queue;
+    const Desk& desk;
     bool keys;
     std::jthread worker;
 };
@@ -492,7 +502,7 @@ int run(const Options& options) {
         std::cerr << "The viewer cannot start: " << why << ".\n";
         return 77;
     }
-    if (why = desk.prepare(); !why.empty()) {
+    if (why = desk.prepare(*backend); !why.empty()) {
         std::cerr << "This display cannot draw the interface over the scene: " << why << '\n';
         return 77;
     }
@@ -514,7 +524,7 @@ int run(const Options& options) {
     }
 
     gfx::AttachOptions attach;
-    attach.capabilities = Desk::request();
+    attach.capabilities = desk.request();
     attach.url = "http://127.0.0.1:" + port + "/index.html";
     attach.proofs = app.viewProofs();
     auto attaching = gfx::attachDesktop(window->interfaceLoop().executor(), window, std::move(attach));
@@ -525,6 +535,7 @@ int run(const Options& options) {
         return 1;
     }
     const auto session = std::make_shared<gfx::Session>(std::move(*attached));
+    desk.granted(session->selection().configuration);
     {
         const std::scoped_lock lock{shared.mutex};
         shared.session = session;
@@ -534,7 +545,7 @@ int run(const Options& options) {
 
     int status = 0;
     {
-        Loop loop{session->surface(), *backend, *queue, options.script.empty()};
+        Loop loop{session->surface(), *backend, *queue, desk, options.script.empty()};
         if (!options.script.empty()) status = Scenario{*window, desk, *backend, options.recordDirectory.empty() ? "." : options.recordDirectory}.play(options.script);
         else
             while (!window->closed()) pumpFor(*window, 20ms);

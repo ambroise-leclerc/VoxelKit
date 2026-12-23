@@ -25,7 +25,6 @@ struct Vec2 {
 struct Rect {
     double x{0}, y{0}, w{0}, h{0};
     [[nodiscard]] bool holds(double px, double py) const { return w > 2 && h > 2 && px >= x && py >= y && px < x + w && py < y + h; }
-    [[nodiscard]] Vec2 middle() const { return {x + w / 2, y + h / 2}; }
     bool operator==(const Rect&) const = default;
 };
 
@@ -95,6 +94,8 @@ class Scene final : public Backend {
 
     [[nodiscard]] std::string deviceName() const override { return engine.deviceName(); }
     void releaseWindow() override { engine.releaseWindow(); }
+    [[nodiscard]] std::vector<SharedFormat> sharedFormats(const std::vector<SharedFormat>& accepted, std::string& why) override { return engine.sharedFormats(accepted, why); }
+    [[nodiscard]] bool shareProbe(const SharedFormat& format, SharedProbe& probe, std::string& why) override { return engine.shareProbe(format, probe, why); }
 
     // ---- from any thread
 
@@ -106,14 +107,14 @@ class Scene final : public Backend {
     void modifiers(int down) override { keys = down; }
     void set(const ViewSettings& next) override {
         post([this, next] {
-            const auto before = settings_;
+            const auto was = settings_;
             settings_ = next;
             settings_.palette = std::clamp(next.palette, 0, static_cast<int>(paletteRows) - 1);
             settings_.slicePalette = std::clamp(next.slicePalette, 0, static_cast<int>(paletteRows) - 1);
             if (settings_.high <= settings_.low) settings_.high = settings_.low + 1e-4;
             mirror();
-            const bool cuts = before.low != next.low || before.high != next.high || before.gamma != next.gamma || before.slicePalette != next.slicePalette;
-            for (std::size_t i = 0; i < 3; ++i) stale[i + 1] = stale[i + 1] || cuts || thickness(i, before) != thickness(i, next) || mode(i, before) != mode(i, next);
+            const bool cuts = was.low != next.low || was.high != next.high || was.gamma != next.gamma || was.slicePalette != next.slicePalette;
+            for (std::size_t i = 0; i < 3; ++i) stale[i + 1] = stale[i + 1] || cuts || thickness(i, was) != thickness(i, next) || mode(i, was) != mode(i, next);
             stale[0] = true;
         });
     }
@@ -377,8 +378,8 @@ class Scene final : public Backend {
                 options.progress = [&](std::string_view stage, double part) { progress(stage, part); };
                 read = voxelkit::open(path, options);
                 if (read && known != sources().end()) read->name = known->title;
-                if (const auto held = contents(path); held && held->size() > 1)
-                    for (const auto& entry : *held) loaded.datasets.push_back(entry.dataset);
+                if (const auto inside = contents(path); inside && inside->size() > 1)
+                    for (const auto& entry : *inside) loaded.datasets.push_back(entry.dataset);
             }
             if (!read) return failed(read.error());
             if (!current()) return;
@@ -480,8 +481,8 @@ class Scene final : public Backend {
         double shown = 0, all = 0;
         for (std::size_t bar = 0; bar < 256; ++bar) {
             const double value = st.lowest + (static_cast<double>(bar) + 0.5) / 256 * (st.highest - st.lowest);
-            all += st.histogram[bar];
-            if (value > st.low + 0.25 * (st.high - st.low)) shown += st.histogram[bar];
+            all += static_cast<double>(st.histogram[bar]);
+            if (value > st.low + 0.25 * (st.high - st.low)) shown += static_cast<double>(st.histogram[bar]);
         }
         if (next.render == 0 && volume->format != "procedural" && shown > 0.3 * all) next.clip = 1;
         settings_ = next;
@@ -699,8 +700,9 @@ class Scene final : public Backend {
         std::array<Rect, 4> next{};
         for (const auto& v : pageViews) {
             const auto kind = static_cast<std::size_t>(std::clamp(v.kind, 0.0F, 3.0F));
-            next[kind] = {std::round(v.x * ratio), std::round(v.y * ratio), std::round(v.width * ratio), std::round(v.height * ratio)};
-            radii[kind] = v.radius * ratio;
+            const auto pixels = [&](float units) { return static_cast<double>(units) * ratio; };
+            next[kind] = {std::round(pixels(v.x)), std::round(pixels(v.y)), std::round(pixels(v.width)), std::round(pixels(v.height))};
+            radii[kind] = pixels(v.radius);
         }
         for (std::size_t view = 0; view < 4; ++view) {
             if (next[view] == rects[view]) continue;

@@ -53,9 +53,15 @@ Several files named with `*` make the instants of one volume. Volumes are writte
 ## Build
 
 It needs CMake 4.2 or later, Ninja, and a compiler that knows C++23 modules and `import std;`: MSVC 19.50 (Visual Studio 2026),
-GCC 16.1, or Clang 20 with libc++. The viewer also needs the [Vulkan SDK](https://vulkan.lunarg.com) to compile its shaders; it
-fetches WebFront by itself. [cppmcache](https://github.com/ambroise-leclerc/cppmcache) is used as the compiler cache when it is
-installed.
+GCC 16.1, or Clang 20 with libc++. The viewer is built by default, with the native window of the system. It also needs `glslc` and
+the Vulkan headers to compile its shaders, and on Linux WebKitGTK 6.0; it fetches WebFront by itself.
+[cppmcache](https://github.com/ambroise-leclerc/cppmcache) is used as the compiler cache when it is installed.
+
+| System | To install for the viewer |
+|---|---|
+| Windows | the [Vulkan SDK](https://vulkan.lunarg.com); the WebView2 runtime comes with Windows |
+| Ubuntu, Debian | `glslc libvulkan-dev libwebkitgtk-6.0-dev` |
+| Fedora | `glslc vulkan-headers vulkan-loader-devel webkitgtk6.0-devel` |
 
 ```
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -63,8 +69,11 @@ cmake --build build
 ctest --test-dir build
 ```
 
-The viewer runs on Windows for now (Win32, WebView2 and Vulkan). The library and the command line are written to be portable, and
-`-DVOXELKIT_BUILD_VIEWER=OFF` builds them alone: they are built and tested with MSVC on Windows and with GCC 16.1 on Linux.
+The viewer runs on Windows (Win32 and WebView2: the engine presents into the window with a Vulkan swapchain) and on Linux (GTK 4
+and WebKitGTK 6, under Wayland or X11: the window shows the images of the engine, shared with it as DMA-BUF without a copy, or
+copied where the display cannot import them). When what it needs is missing, CMake says what to install and builds the rest. The
+library and the command line are written to be portable, and `-DVOXELKIT_BUILD_VIEWER=OFF` builds them alone: they are built and
+tested with MSVC on Windows and with GCC 16.1 on Linux.
 
 ## Use
 
@@ -116,7 +125,8 @@ voxelkit brain.h5 --picture p.png the brightest sample along each column
 ## The volumes of the gallery
 
 They are not in this repository and not redistributed: the program fetches each from its authors when you open it, and keeps it in
-`%LOCALAPPDATA%\VoxelKit\data`. Their authors ask to be acknowledged:
+`%LOCALAPPDATA%\VoxelKit\data` on Windows and in `~/.cache/voxelkit` on Linux, where it is fetched with the `curl` program. Their
+authors ask to be acknowledged:
 
 - **3D Slicer sample data** (cardiac CT in ten phases, CT perfusion, CT angiographies, MRI of a head): [slicer.org](https://www.slicer.org),
   Fedorov et al., *Magnetic Resonance Imaging* 2012.

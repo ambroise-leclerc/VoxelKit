@@ -1,8 +1,11 @@
 # Playing a scenario and recording the window
 
 `voxelkit [volume] --script file --record directory` plays a scenario in the window and writes what the screen shows of it, page
-included, as PNG. The window must stay visible and uncovered: the images are read from the screen. The pictures of the README were
-made this way.
+included, as PNG. On Windows the window must stay visible and uncovered: the images are read from the screen. On Linux they are
+what the renderer of the window composes, without its title bar. Under Wayland GTK paints a window only while the compositor asks
+it to: when the window is covered or the session is locked, the scenario ends with "the window drew nothing to check" or with a
+refusal of the display. `GDK_BACKEND=x11` plays it through Xwayland, which was seen to paint in that case. The pictures of the
+README were made this way.
 
 ```
 voxelkit demo:vortex --script docs/tour.txt --record captures --window 1400x900

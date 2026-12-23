@@ -10,10 +10,10 @@ struct Source {
     std::string id, title, place, description, format, licence, credit, kind, modality;
     std::vector<std::string> tags;
     double megabytes{0}, instants{1};
-    std::string url;   ///< Empty: the program makes it.
-    std::string file;  ///< Its name on this machine.
+    std::string url{};   ///< Empty: the program makes it.
+    std::string file{};  ///< Its name on this machine.
     Vec3 spacing{0, 0, 0};  ///< When the file does not say.
-    std::string unit;
+    std::string unit{};
 };
 
 [[nodiscard]] const std::vector<Source>& sources();

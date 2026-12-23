@@ -5,6 +5,9 @@ module;
 #define NOMINMAX
 #define VK_USE_PLATFORM_WIN32_KHR
 #include <windows.h>
+#else
+#include <dlfcn.h>
+#include <unistd.h>
 #endif
 #include <vulkan/vulkan.h>
 #include "Backend.hpp"
@@ -19,13 +22,14 @@ namespace voxelkit::viewer {
 #define VK_INSTANCE_FUNCTIONS(X) \
     X(vkDestroyInstance) X(vkEnumeratePhysicalDevices) X(vkGetPhysicalDeviceProperties) X(vkGetPhysicalDeviceQueueFamilyProperties) X(vkGetPhysicalDeviceMemoryProperties) \
     X(vkGetPhysicalDeviceFormatProperties) X(vkEnumerateDeviceExtensionProperties) X(vkCreateDevice) X(vkGetDeviceProcAddr) X(vkDestroySurfaceKHR) \
-    X(vkGetPhysicalDeviceSurfaceSupportKHR) X(vkGetPhysicalDeviceSurfaceCapabilitiesKHR) X(vkGetPhysicalDeviceSurfaceFormatsKHR)
+    X(vkGetPhysicalDeviceSurfaceSupportKHR) X(vkGetPhysicalDeviceSurfaceCapabilitiesKHR) X(vkGetPhysicalDeviceSurfaceFormatsKHR) \
+    X(vkGetPhysicalDeviceFormatProperties2) X(vkGetPhysicalDeviceImageFormatProperties2)
 #define VK_DEVICE_FUNCTIONS(X) \
     X(vkDestroyDevice) X(vkGetDeviceQueue) X(vkDeviceWaitIdle) X(vkQueueSubmit) X(vkCreateCommandPool) X(vkDestroyCommandPool) X(vkAllocateCommandBuffers) \
     X(vkResetCommandBuffer) X(vkBeginCommandBuffer) X(vkEndCommandBuffer) X(vkCmdPipelineBarrier) X(vkCmdBindPipeline) X(vkCmdBindDescriptorSets) X(vkCmdPushConstants) \
-    X(vkCmdDispatch) X(vkCmdCopyBufferToImage) X(vkCmdCopyImageToBuffer) X(vkCmdBlitImage) X(vkCmdClearColorImage) X(vkCreateFence) X(vkDestroyFence) X(vkWaitForFences) \
+    X(vkCmdDispatch) X(vkCmdCopyBufferToImage) X(vkCmdCopyImageToBuffer) X(vkCmdBlitImage) X(vkCmdCopyImage) X(vkCmdClearColorImage) X(vkCreateFence) X(vkDestroyFence) X(vkWaitForFences) \
     X(vkResetFences) X(vkCreateBuffer) X(vkDestroyBuffer) X(vkGetBufferMemoryRequirements) X(vkCreateImage) X(vkDestroyImage) X(vkCreateImageView) X(vkDestroyImageView) \
-    X(vkCreateSampler) X(vkDestroySampler) X(vkGetImageMemoryRequirements) X(vkBindImageMemory) X(vkAllocateMemory) X(vkFreeMemory) X(vkBindBufferMemory) X(vkMapMemory) \
+    X(vkCreateSampler) X(vkDestroySampler) X(vkGetImageMemoryRequirements) X(vkGetImageSubresourceLayout) X(vkBindImageMemory) X(vkAllocateMemory) X(vkFreeMemory) X(vkBindBufferMemory) X(vkMapMemory) \
     X(vkCreateShaderModule) X(vkDestroyShaderModule) X(vkCreateDescriptorSetLayout) X(vkDestroyDescriptorSetLayout) X(vkCreatePipelineLayout) X(vkDestroyPipelineLayout) \
     X(vkCreateComputePipelines) X(vkDestroyPipeline) X(vkCreateDescriptorPool) X(vkDestroyDescriptorPool) X(vkResetDescriptorPool) X(vkAllocateDescriptorSets) \
     X(vkUpdateDescriptorSets) X(vkCreateSwapchainKHR) X(vkDestroySwapchainKHR) X(vkGetSwapchainImagesKHR) X(vkAcquireNextImageKHR) X(vkQueuePresentKHR)
@@ -40,6 +44,10 @@ T make(VkStructureType type) {
 constexpr VkDeviceSize stagingBytes = VkDeviceSize{64} << 20;
 constexpr std::uint32_t bindings = 10;
 using Error = std::unexpected<std::string>;
+#ifndef _WIN32
+constexpr std::uint32_t fourccXrgb = 0x34325258, fourccArgb = 0x34325241;  // of DRM: 'XR24' and 'AR24', the bytes B G R A
+constexpr std::size_t mostShared = 6;
+#endif
 }  // namespace
 
 struct Engine::Impl {
@@ -72,6 +80,7 @@ struct Engine::Impl {
     std::uint32_t family{0};
     std::string name;
     VkPhysicalDeviceMemoryProperties memory{};
+    std::uint32_t version{0};
     std::uint32_t largest3d{256};
     bool sixteen{false};
     VkCommandPool pool{nullptr};
@@ -104,6 +113,36 @@ struct Engine::Impl {
         VkExtent2D extent{};
         VkFence acquired{nullptr};
     } window;
+
+#ifndef _WIN32
+    /// The descriptor of a shared image: open until the engine and the window have both let go of it.
+    struct Held {
+        explicit Held(int d) : descriptor(d) {}
+        Held(const Held&) = delete;
+        Held& operator=(const Held&) = delete;
+        ~Held() {
+            if (descriptor >= 0) ::close(descriptor);
+        }
+        int descriptor;
+        std::atomic<bool> shown{false};  ///< The window may still read the image.
+    };
+    struct Shared {
+        VkImage handle{nullptr};
+        VkDeviceMemory memory{nullptr};
+        std::shared_ptr<Held> held;
+        SharedImage image;
+    };
+    /// For a window that shows the images it is handed (GTK): they are shared with it, or their pixels are copied.
+    struct Sharing {
+        PFN_vkGetMemoryFdKHR getDescriptor{nullptr};
+        bool foreign{false};                 ///< An image can be handed over to a queue that is not of Vulkan.
+        std::string refusal;                 ///< Why the device shares nothing; empty when it can.
+        std::optional<SharedFormat> format;  ///< Of the last probe: what the frames are shared in.
+        std::vector<Shared> ring;            ///< One is written again only once the window released it.
+        Texture turned;                      ///< The frame in the order of bytes the window takes: B G R A.
+        Buffer pixels;                       ///< Of a frame that is copied.
+    } sharing;
+#endif
 
     ~Impl() { destroy(); }
 
@@ -206,6 +245,245 @@ struct Engine::Impl {
         if (vkQueuePresentKHR(queue, &info) != VK_SUCCESS) dropChain();
         return {};
     }
+
+#ifndef _WIN32
+    // ---- a window that shows the images it is handed
+
+    /// The modifiers in which the device exports an image of B G R A written by a copy, each with its number of planes.
+    std::vector<std::pair<std::uint64_t, std::uint32_t>> modifiers() {
+        auto list = make<VkDrmFormatModifierPropertiesListEXT>(VK_STRUCTURE_TYPE_DRM_FORMAT_MODIFIER_PROPERTIES_LIST_EXT);
+        auto properties = make<VkFormatProperties2>(VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2);
+        properties.pNext = &list;
+        vkGetPhysicalDeviceFormatProperties2(physical, VK_FORMAT_B8G8R8A8_UNORM, &properties);
+        std::vector<VkDrmFormatModifierPropertiesEXT> entries(list.drmFormatModifierCount);
+        list.pDrmFormatModifierProperties = entries.data();
+        vkGetPhysicalDeviceFormatProperties2(physical, VK_FORMAT_B8G8R8A8_UNORM, &properties);
+        std::vector<std::pair<std::uint64_t, std::uint32_t>> result;
+        for (const auto& entry : entries) {
+            if (!(entry.drmFormatModifierTilingFeatures & VK_FORMAT_FEATURE_TRANSFER_DST_BIT)) continue;
+            auto modifier = make<VkPhysicalDeviceImageDrmFormatModifierInfoEXT>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_DRM_FORMAT_MODIFIER_INFO_EXT);
+            modifier.drmFormatModifier = entry.drmFormatModifier;
+            modifier.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+            auto external = make<VkPhysicalDeviceExternalImageFormatInfo>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO);
+            external.pNext = &modifier;
+            external.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+            auto info = make<VkPhysicalDeviceImageFormatInfo2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2);
+            info.pNext = &external;
+            info.format = VK_FORMAT_B8G8R8A8_UNORM;
+            info.type = VK_IMAGE_TYPE_2D;
+            info.tiling = VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT;
+            info.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+            auto externalProperties = make<VkExternalImageFormatProperties>(VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES);
+            auto imageProperties = make<VkImageFormatProperties2>(VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2);
+            imageProperties.pNext = &externalProperties;
+            if (vkGetPhysicalDeviceImageFormatProperties2(physical, &info, &imageProperties) != VK_SUCCESS) continue;
+            if (!(externalProperties.externalMemoryProperties.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT)) continue;
+            result.emplace_back(entry.drmFormatModifier, entry.drmFormatModifierPlaneCount);
+        }
+        return result;
+    }
+    void destroyShared(Shared& s) {
+        if (s.handle) vkDestroyImage(device, s.handle, nullptr);
+        if (s.memory) vkFreeMemory(device, s.memory, nullptr);
+        s = {};  // the descriptor keeps the memory for as long as the window reads it
+    }
+    void dropShared() {
+        for (auto& s : sharing.ring) destroyShared(s);
+        sharing.ring.clear();
+        destroyTexture(sharing.turned);
+        destroyBuffer(sharing.pixels);
+    }
+    /// An image whose memory is exported as a DMA-BUF, in the layout that `format` names.
+    std::expected<Shared, std::string> makeShared(const SharedFormat& format, std::uint32_t w, std::uint32_t h) {
+        std::uint32_t planes = 0;
+        for (const auto& [modifier, count] : modifiers())
+            if (modifier == format.modifier) planes = count;
+        if (planes == 0 || planes > 4) return Error("the card does not share an image of the layout the display asks for");
+        Shared s;
+        auto list = make<VkImageDrmFormatModifierListCreateInfoEXT>(VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_LIST_CREATE_INFO_EXT);
+        list.drmFormatModifierCount = 1;
+        list.pDrmFormatModifiers = &format.modifier;
+        auto external = make<VkExternalMemoryImageCreateInfo>(VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO);
+        external.pNext = &list;
+        external.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+        auto info = make<VkImageCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO);
+        info.pNext = &external;
+        info.imageType = VK_IMAGE_TYPE_2D;
+        info.format = VK_FORMAT_B8G8R8A8_UNORM;
+        info.extent = {w, h, 1};
+        info.mipLevels = 1;
+        info.arrayLayers = 1;
+        info.samples = VK_SAMPLE_COUNT_1_BIT;
+        info.tiling = VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT;
+        info.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        if (vkCreateImage(device, &info, nullptr, &s.handle) != VK_SUCCESS) return Error("the card refused an image to share with the window");
+        VkMemoryRequirements needs{};
+        vkGetImageMemoryRequirements(device, s.handle, &needs);
+        auto dedicated = make<VkMemoryDedicatedAllocateInfo>(VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO);
+        dedicated.image = s.handle;
+        auto exported = make<VkExportMemoryAllocateInfo>(VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO);
+        exported.pNext = &dedicated;
+        exported.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+        auto allocate = make<VkMemoryAllocateInfo>(VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO);
+        allocate.pNext = &exported;
+        allocate.allocationSize = needs.size;
+        allocate.memoryTypeIndex = memoryType(needs.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        if (allocate.memoryTypeIndex == VK_MAX_MEMORY_TYPES) allocate.memoryTypeIndex = memoryType(needs.memoryTypeBits, 0);
+        int descriptor = -1;
+        bool made = allocate.memoryTypeIndex != VK_MAX_MEMORY_TYPES && vkAllocateMemory(device, &allocate, nullptr, &s.memory) == VK_SUCCESS;
+        made = made && vkBindImageMemory(device, s.handle, s.memory, 0) == VK_SUCCESS;
+        if (made) {
+            auto get = make<VkMemoryGetFdInfoKHR>(VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR);
+            get.memory = s.memory;
+            get.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+            made = sharing.getDescriptor(device, &get, &descriptor) == VK_SUCCESS && descriptor >= 0;
+        }
+        if (!made) {
+            destroyShared(s);
+            return Error(std::format("the card has no memory to share an image of {} x {}", w, h));
+        }
+        s.held = std::make_shared<Held>(descriptor);
+        s.image.width = w;
+        s.image.height = h;
+        s.image.format = format;
+        for (std::uint32_t plane = 0; plane < planes; ++plane) {
+            const VkImageSubresource where{static_cast<VkImageAspectFlags>(VK_IMAGE_ASPECT_MEMORY_PLANE_0_BIT_EXT << plane), 0, 0};
+            VkSubresourceLayout placed{};
+            vkGetImageSubresourceLayout(device, s.handle, &where, &placed);
+            s.image.planes.push_back({descriptor, static_cast<std::uint32_t>(placed.offset), static_cast<std::uint32_t>(placed.rowPitch)});
+        }
+        return s;
+    }
+    /// The image was written by a copy and goes to the compositor, which is not of this Vulkan instance.
+    void handOver(VkImage image) {
+        auto b = make<VkImageMemoryBarrier>(VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER);
+        b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        b.srcQueueFamilyIndex = sharing.foreign ? family : VK_QUEUE_FAMILY_IGNORED;
+        b.dstQueueFamilyIndex = sharing.foreign ? VK_QUEUE_FAMILY_FOREIGN_EXT : VK_QUEUE_FAMILY_IGNORED;
+        b.image = image;
+        b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+    }
+    std::vector<SharedFormat> sharedFormats(const std::vector<SharedFormat>& accepted, std::string& why) {
+        std::vector<SharedFormat> result;
+        if (!sharing.refusal.empty()) {
+            why = sharing.refusal;
+            return result;
+        }
+        const auto own = modifiers();
+        // The layouts of the card before the linear one, which every device has; and the scene is opaque: without alpha first.
+        for (const bool linear : {false, true})
+            for (const std::uint32_t fourcc : {fourccXrgb, fourccArgb})
+                for (const auto& [modifier, planes] : own)
+                    if ((modifier == 0) == linear && std::ranges::any_of(accepted, [&](const SharedFormat& f) { return f.fourcc == fourcc && f.modifier == modifier; }))
+                        result.push_back({fourcc, modifier});
+        if (result.empty()) why = "the card and the display have no layout of image in common";
+        return result;
+    }
+    bool shareProbe(const SharedFormat& format, SharedProbe& probe, std::string& why) {
+        if (!sharing.refusal.empty()) {
+            why = sharing.refusal;
+            return false;
+        }
+        auto made = makeShared(format, 64, 64);
+        if (!made) {
+            why = made.error();
+            return false;
+        }
+        begin();
+        transition(made->handle, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
+        const VkClearColorValue colour{{0x33 / 255.0F, 0x66 / 255.0F, 0xCC / 255.0F, 1.0F}};
+        const VkImageSubresourceRange all{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCmdClearColorImage(commands, made->handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &colour, 1, &all);
+        handOver(made->handle);
+        const bool drawn = submitAndWait();
+        probe.image = made->image;
+        probe.colour = 0xFF3366CC;
+        probe.released = [held = made->held] {};  // the descriptor goes with the last reference to it
+        destroyShared(*made);
+        if (!drawn) {
+            why = "the card does not answer";
+            return false;
+        }
+        sharing.format = format;
+        return true;
+    }
+    /// An image of the ring that the window no longer reads. Null: it holds them all, and this frame is not shown.
+    std::expected<Shared*, std::string> freeShared() {
+        const auto idle = [&]() -> Shared* {
+            for (auto& s : sharing.ring)
+                if (!s.held->shown) return &s;
+            return nullptr;
+        };
+        if (auto* s = idle()) return s;
+        if (sharing.ring.size() < mostShared) {
+            auto made = makeShared(*sharing.format, width, height);
+            if (!made) return Error(made.error());
+            sharing.ring.push_back(std::move(*made));
+            return &sharing.ring.back();
+        }
+        for (const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(100); std::chrono::steady_clock::now() < until;) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            if (auto* s = idle()) return s;
+        }
+        return nullptr;
+    }
+    /// Hands the image to the window: shared when the window takes shared images and a format was proved, copied otherwise.
+    std::expected<void, std::string> showInHost(const Present& present) {
+        const bool share = present.share && sharing.format;
+        if (!share && !present.copy) return {};
+        Shared* target = nullptr;
+        if (share) {
+            const auto found = freeShared();
+            if (!found) return Error(found.error());
+            if (!*found) return {};
+            target = *found;
+        }
+        if (sharing.turned.width != width || sharing.turned.height != height) {
+            destroyTexture(sharing.turned);
+            sharing.turned = makeTexture(width, height, 0, VK_FORMAT_B8G8R8A8_UNORM, false);
+            if (!sharing.turned.handle || !settle({&sharing.turned})) return Error("the card has no memory for the image of the window");
+        }
+        const VkDeviceSize bytes = VkDeviceSize{width} * height * 4;
+        if (!target && sharing.pixels.size != bytes) {
+            destroyBuffer(sharing.pixels);
+            sharing.pixels = makeBuffer(bytes);
+            if (!sharing.pixels.mapped) return Error("there is no memory for the image of the window");
+        }
+        begin();
+        barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+        VkImageBlit turn{};
+        turn.srcSubresource = turn.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        turn.srcOffsets[1] = turn.dstOffsets[1] = {static_cast<std::int32_t>(width), static_cast<std::int32_t>(height), 1};
+        vkCmdBlitImage(commands, shown.handle, VK_IMAGE_LAYOUT_GENERAL, sharing.turned.handle, VK_IMAGE_LAYOUT_GENERAL, 1, &turn, VK_FILTER_NEAREST);
+        barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+        if (target) {
+            // What the image held is not needed: the copy writes all of it.
+            transition(target->handle, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
+            VkImageCopy whole{};
+            whole.srcSubresource = whole.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            whole.extent = {width, height, 1};
+            vkCmdCopyImage(commands, sharing.turned.handle, VK_IMAGE_LAYOUT_GENERAL, target->handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &whole);
+            handOver(target->handle);
+        } else {
+            VkBufferImageCopy region{};
+            region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            region.imageExtent = {width, height, 1};
+            vkCmdCopyImageToBuffer(commands, sharing.turned.handle, VK_IMAGE_LAYOUT_GENERAL, sharing.pixels.handle, 1, &region);
+        }
+        if (!submitAndWait()) return Error("the card did not finish a frame: the device is lost");
+        if (target) {
+            target->held->shown = true;
+            // A window that refuses the image (it is closing, or has another surface) gives it back at once.
+            if (!present.share(target->image, [held = target->held] { held->shown = false; })) target->held->shown = false;
+        } else
+            static_cast<void>(present.copy(width, height, std::size_t{width} * 4, sharing.pixels.mapped));
+        return {};
+    }
+#endif
 
     // ---- objects
 
@@ -317,19 +595,27 @@ struct Engine::Impl {
         if (!library) return "the Vulkan loader (vulkan-1.dll) is not installed: the driver of the graphics card brings it";
         const auto getProc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(reinterpret_cast<void*>(GetProcAddress(static_cast<HMODULE>(library), "vkGetInstanceProcAddr")));
 #else
-        const PFN_vkGetInstanceProcAddr getProc = nullptr;
+        library = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+        if (!library) return "the Vulkan loader (libvulkan.so.1) is not installed: the driver of the graphics card brings it";
+        const auto getProc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(library, "vkGetInstanceProcAddr"));
 #endif
         const auto create = getProc ? reinterpret_cast<PFN_vkCreateInstance>(getProc(nullptr, "vkCreateInstance")) : nullptr;
         if (!create) return "the Vulkan loader cannot create an instance";
         auto application = make<VkApplicationInfo>(VK_STRUCTURE_TYPE_APPLICATION_INFO);
         application.pApplicationName = "VoxelKit";
-        application.apiVersion = VK_API_VERSION_1_1;
         auto instanceInfo = make<VkInstanceCreateInfo>(VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO);
         instanceInfo.pApplicationInfo = &application;
+#ifdef _WIN32
+        application.apiVersion = VK_API_VERSION_1_1;
         const std::array<const char*, 2> windowExtensions{"VK_KHR_surface", "VK_KHR_win32_surface"};
         instanceInfo.enabledExtensionCount = static_cast<std::uint32_t>(windowExtensions.size());
         instanceInfo.ppEnabledExtensionNames = windowExtensions.data();
         if (create(&instanceInfo, nullptr, &instance) != VK_SUCCESS) return "there is no Vulkan driver that draws into a window";
+#else
+        // The window is handed images: no extension of a window, and the version that sharing an image asks for.
+        application.apiVersion = VK_API_VERSION_1_2;
+        if (create(&instanceInfo, nullptr, &instance) != VK_SUCCESS) return "there is no Vulkan driver";
+#endif
 #define X(function) function = reinterpret_cast<PFN_##function>(getProc(instance, #function));
         VK_INSTANCE_FUNCTIONS(X)
 #undef X
@@ -353,7 +639,7 @@ struct Engine::Impl {
             for (std::uint32_t f = 0; f < families; ++f) {
                 if (!(queueFamilies[f].queueFlags & VK_QUEUE_COMPUTE_BIT) || !(queueFamilies[f].queueFlags & VK_QUEUE_GRAPHICS_BIT)) continue;
                 const int rank = properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 3 : properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 2 : 1;
-                if (rank > best) best = rank, physical = candidate, family = f, name = properties.deviceName, largest3d = properties.limits.maxImageDimension3D;
+                if (rank > best) best = rank, physical = candidate, family = f, name = properties.deviceName, version = properties.apiVersion, largest3d = properties.limits.maxImageDimension3D;
                 break;
             }
         }
@@ -366,8 +652,23 @@ struct Engine::Impl {
         vkEnumerateDeviceExtensionProperties(physical, nullptr, &extensionCount, nullptr);
         std::vector<VkExtensionProperties> available(extensionCount);
         vkEnumerateDeviceExtensionProperties(physical, nullptr, &extensionCount, available.data());
-        if (!std::ranges::any_of(available, [](const auto& e) { return std::string_view("VK_KHR_swapchain") == e.extensionName; })) return "the card cannot present into a window";
-        const std::array<const char*, 1> extensions{"VK_KHR_swapchain"};
+        const auto has = [&](std::string_view extension) { return std::ranges::any_of(available, [&](const auto& e) { return extension == e.extensionName; }); };
+        std::vector<const char*> extensions;
+#ifdef _WIN32
+        if (!has("VK_KHR_swapchain")) return "the card cannot present into a window";
+        extensions.push_back("VK_KHR_swapchain");
+#else
+        // Sharing an image with the window is a gain, not a need: without it the pixels are copied.
+        const std::array<const char*, 3> shares{"VK_KHR_external_memory_fd", "VK_EXT_external_memory_dma_buf", "VK_EXT_image_drm_format_modifier"};
+        if (version < VK_API_VERSION_1_2) sharing.refusal = "the driver of the card is older than Vulkan 1.2";
+        for (const char* extension : shares)
+            if (sharing.refusal.empty() && !has(extension)) sharing.refusal = std::format("the card has no {}", extension);
+        if (sharing.refusal.empty()) {
+            extensions.assign(shares.begin(), shares.end());
+            sharing.foreign = has("VK_EXT_queue_family_foreign");
+            if (sharing.foreign) extensions.push_back("VK_EXT_queue_family_foreign");
+        }
+#endif
         const float priority = 1;
         auto queueInfo = make<VkDeviceQueueCreateInfo>(VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO);
         queueInfo.queueFamilyIndex = family;
@@ -383,6 +684,12 @@ struct Engine::Impl {
         VK_DEVICE_FUNCTIONS(X)
 #undef X
         vkGetDeviceQueue(device, family, 0, &queue);
+#ifndef _WIN32
+        if (sharing.refusal.empty()) {
+            sharing.getDescriptor = reinterpret_cast<PFN_vkGetMemoryFdKHR>(vkGetDeviceProcAddr(device, "vkGetMemoryFdKHR"));
+            if (!sharing.getDescriptor) sharing.refusal = "the driver does not export the memory of an image";
+        }
+#endif
 
         auto poolInfo = make<VkCommandPoolCreateInfo>(VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO);
         poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
@@ -471,6 +778,9 @@ struct Engine::Impl {
         for (auto& t : up) destroyTexture(t);
         destroyTexture(scene);
         destroyTexture(shown);
+#ifndef _WIN32
+        dropShared();
+#endif
         width = height = 0;
     }
     std::expected<void, std::string> resize(std::uint32_t w, std::uint32_t h) {
@@ -605,6 +915,19 @@ std::uint64_t Engine::memory() const {
 void Engine::releaseWindow() {
     if (impl->device) impl->dropWindow();
 }
+#ifdef _WIN32
+std::vector<SharedFormat> Engine::sharedFormats(const std::vector<SharedFormat>&, std::string& why) {
+    why = "the window lends itself: no image is shared with it";
+    return {};
+}
+bool Engine::shareProbe(const SharedFormat&, SharedProbe&, std::string& why) {
+    why = "the window lends itself: no image is shared with it";
+    return false;
+}
+#else
+std::vector<SharedFormat> Engine::sharedFormats(const std::vector<SharedFormat>& accepted, std::string& why) { return impl->sharedFormats(accepted, why); }
+bool Engine::shareProbe(const SharedFormat& format, SharedProbe& probe, std::string& why) { return impl->shareProbe(format, probe, why); }
+#endif
 
 std::expected<void, std::string> Engine::setVolume(std::array<std::uint32_t, 3> size, bool sixteen, bool two) {
     auto& v = *impl;
@@ -642,7 +965,8 @@ void Engine::setPalettes(std::span<const std::uint32_t> colours, std::uint32_t r
 std::expected<void, std::string> Engine::render(const Draw& draw, std::uint32_t width, std::uint32_t height, const Present& present) {
     auto& v = *impl;
     const auto started = std::chrono::steady_clock::now();
-    if (const auto ready = v.prepareWindow(present.window, width, height); !ready) return ready;
+    if (present.window)
+        if (const auto ready = v.prepareWindow(present.window, width, height); !ready) return ready;
     if (const auto sized = v.resize(width, height); !sized) return sized;
     std::memcpy(v.uniform.mapped, &draw.frame, sizeof(FrameData));
     const std::array<Vec4f, 4> none{};
@@ -694,7 +1018,11 @@ std::expected<void, std::string> Engine::render(const Draw& draw, std::uint32_t 
     v.run(constants, width, height);
     if (!v.submitAndWait()) return Error("the card did not finish a frame: the device is lost");
     v.took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+#ifdef _WIN32
     return v.showInWindow();
+#else
+    return v.showInHost(present);
+#endif
 }
 
 std::vector<std::uint8_t> Engine::readImage(std::uint32_t& width, std::uint32_t& height) {

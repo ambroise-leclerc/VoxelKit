@@ -51,6 +51,9 @@ class Engine {
     [[nodiscard]] std::expected<void, std::string> upload(int slot, std::span<const std::byte> texels);
     void setPalettes(std::span<const std::uint32_t> colours, std::uint32_t rows);  ///< Rows of 256 colours, R G B A.
     void releaseWindow();
+    /// For a window that shows the images it is handed: see `Backend::sharedFormats` and `Backend::shareProbe`.
+    [[nodiscard]] std::vector<SharedFormat> sharedFormats(const std::vector<SharedFormat>& accepted, std::string& why);
+    [[nodiscard]] bool shareProbe(const SharedFormat& format, SharedProbe& probe, std::string& why);
 
     /// Draws and shows the image; waits for the card. An error is a reason to show, not the end.
     [[nodiscard]] std::expected<void, std::string> render(const Draw& draw, std::uint32_t width, std::uint32_t height, const Present& present);

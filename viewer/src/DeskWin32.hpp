@@ -24,6 +24,17 @@ using Window = webfront::frontend::win32surface::Window;
 
 class Desk {
    public:
+    /// The pointers and wheels of the scene come without the keys held with them: they are read from the keyboard itself.
+    static constexpr bool readsKeys = true;
+    /// 1 shift, 2 control, 4 alt; none when the window that lent `native` is not the one the user types in.
+    static int heldKeys(void* native) {
+        if (GetForegroundWindow() != GetAncestor(static_cast<HWND>(native), GA_ROOT)) return 0;
+        const auto down = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
+        return (down(VK_SHIFT) ? 1 : 0) | (down(VK_CONTROL) ? 2 : 0) | (down(VK_MENU) ? 4 : 0);
+    }
+    /// The window counts in pixels of its monitor; a thread that does not is given a surface of another size, stretched to fit.
+    static void drawingThread() { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); }
+
     /// Throws when no window can be made. `title` is ASCII.
     static std::shared_ptr<Window> create(const std::string& title, int width, int height) {
         webfront::frontend::win32surface::Options options;
@@ -45,7 +56,7 @@ class Desk {
     /// Shows the window and proves that the page lets the scene through. Not empty: why the viewer cannot run here.
     /// WebFront proves it by painting small squares of test colours in the window and reading two points of them on the screen,
     /// for about three seconds. They are not for the user to see: `cover()` hides them.
-    std::string prepare() {
+    std::string prepare(Backend&) {
         window->holdSurface(true);
         window->show();
         settle(std::chrono::milliseconds(60));
@@ -65,6 +76,8 @@ class Desk {
         if (const HWND cover = covering.load()) PostMessageW(cover, fadeMessage, 0, 0);
     }
     [[nodiscard]] static gfx::Request request() { return {.preferred = {gfx::Composition::overlay, gfx::Presentation::nativeTarget, gfx::InputRouting::regions}, .fallbacks = {}}; }
+    /// What the session granted of `request()`: there is one way to present here.
+    static void granted(const gfx::Configuration&) {}
     /// Where the engine puts a frame, from what the window lent: its thread calls this.
     static Present present(void* handle) {
         Present out;

@@ -2,12 +2,32 @@
 # The Vulkan SDK sets VULKAN_SDK; it brings glslc and the headers. The program itself needs only the loader that drivers install.
 find_program(GLSLC glslc HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin")
 find_path(VULKAN_HEADERS vulkan/vulkan.h HINTS "$ENV{VULKAN_SDK}/Include" "$ENV{VULKAN_SDK}/include")
-if(NOT WIN32)
-    message(STATUS "Viewer: its window is implemented on Windows for now; building the library and the command line without it")
+# The window: Win32 and WebView2 on Windows, where it lends itself to a swapchain; GTK 4 and WebKitGTK 6 on Linux, where it shows
+# the images the engine shares with it.
+if(WIN32)
+    set(VIEWER_WINDOW "WEBFRONT_EMBED_WEBVIEW2 ON")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(VIEWER_WINDOW "WEBFRONT_EMBED_WEBKITGTK ON")
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(VIEWER_WEBKITGTK QUIET webkitgtk-6.0)
+    endif()
+    if(NOT VIEWER_WEBKITGTK_FOUND)
+        message(WARNING "Viewer: not built. To build it: install WebKitGTK 6.0 (libwebkitgtk-6.0-dev on Ubuntu and Debian, webkitgtk6.0-devel on Fedora). "
+            "-DVOXELKIT_BUILD_VIEWER=OFF builds the library and the command line alone.")
+        return()
+    endif()
+else()
+    message(STATUS "Viewer: its window is implemented on Windows and on Linux; building the library and the command line without it")
     return()
 endif()
 if(NOT GLSLC OR NOT VULKAN_HEADERS)
-    message(STATUS "Viewer: not built. To build it: install the Vulkan SDK (https://vulkan.lunarg.com)")
+    if(WIN32)
+        set(VIEWER_VULKAN "the Vulkan SDK (https://vulkan.lunarg.com)")
+    else()
+        set(VIEWER_VULKAN "glslc and the Vulkan headers (glslc and libvulkan-dev on Ubuntu and Debian, glslc and vulkan-headers on Fedora)")
+    endif()
+    message(WARNING "Viewer: not built. To build it: install ${VIEWER_VULKAN}. -DVOXELKIT_BUILD_VIEWER=OFF builds the library and the command line alone.")
     return()
 endif()
 
@@ -18,7 +38,7 @@ CPMAddPackage(
     NAME WebFront
     GITHUB_REPOSITORY BareNative/WebFront
     GIT_TAG ${VOXELKIT_WEBFRONT_TAG}
-    OPTIONS "WEBFRONT_EMBED_WEBVIEW2 ON" "WEBFRONT_BUILD_EXAMPLES OFF")
+    OPTIONS "${VIEWER_WINDOW}" "WEBFRONT_BUILD_EXAMPLES OFF")
 
 # The shaders, compiled to SPIR-V and put in the program as arrays of words: MSVC has no #embed.
 set(SHADERS volume slab compose paint blur glass)
@@ -55,7 +75,12 @@ set_source_files_properties(src/Engine.cpp PROPERTIES OBJECT_DEPENDS "${SPIRV}")
 add_dependencies(voxelkit_engine voxelkit_shaders)
 target_include_directories(voxelkit_engine PUBLIC src PRIVATE ${SHADER_DIRECTORY})
 target_include_directories(voxelkit_engine SYSTEM PRIVATE ${VULKAN_HEADERS})
-target_link_libraries(voxelkit_engine PUBLIC VoxelKit::voxelkit PRIVATE project_options project_warnings winhttp)
+target_link_libraries(voxelkit_engine PUBLIC VoxelKit::voxelkit PRIVATE project_options project_warnings)
+if(WIN32)
+    target_link_libraries(voxelkit_engine PRIVATE winhttp)
+else()
+    target_link_libraries(voxelkit_engine PRIVATE ${CMAKE_DL_LIBS})  # the Vulkan loader is opened at run time
+endif()
 
 # The window and the interface: the only unit that includes WebFront, compiled without the modules. It sees the engine through
 # Backend.hpp, a plain header.

@@ -1,6 +1,7 @@
 #pragma once
 // What the window and the interface see of the engine: ordinary C++, without a module. The unit that includes WebFront is
 // compiled apart from the modules, and this header is the only bridge.
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -10,9 +11,37 @@
 
 namespace voxelkit::viewer {
 
-/// Where a frame goes: the engine presents into `window` (an HWND).
+/// A format in which an image is shared with the window: a fourcc of DRM and its modifier.
+struct SharedFormat {
+    std::uint32_t fourcc{0};
+    std::uint64_t modifier{0};
+};
+
+/// An image of the engine that the window shows without a copy: a DMA-BUF. The descriptors stay the engine's.
+struct SharedImage {
+    struct Plane {
+        int descriptor{-1};
+        std::uint32_t offset{0}, stride{0};
+    };
+    std::uint32_t width{0}, height{0};
+    SharedFormat format;
+    std::vector<Plane> planes;
+};
+
+/// A small image of one colour, drawn by the engine for a window that proves it can show a shared image.
+struct SharedProbe {
+    SharedImage image;
+    std::uint32_t colour{0};         ///< Of every pixel: B G R A, in the bytes of a word.
+    std::function<void()> released;  ///< To call once, when nothing reads the image any more.
+};
+
+/// Where a frame goes. On Windows the window lends itself: the engine presents into `window` (an HWND) with a swapchain. On
+/// Linux the window shows the images it is handed: `share` takes one without a copy and calls `released` when it no longer reads
+/// it, `copy` takes pixels (B G R A) that it copies. Both say whether the window took the image.
 struct Present {
     void* window{nullptr};
+    std::function<bool(const SharedImage& image, std::function<void()> released)> share;
+    std::function<bool(std::uint32_t width, std::uint32_t height, std::size_t stride, const std::uint8_t* pixels)> copy;
 };
 
 struct PointerInput {
@@ -113,6 +142,13 @@ class Backend {
     virtual ~Backend() = default;
     /// Never null; `why` is not empty when no engine can run.
     [[nodiscard]] static std::unique_ptr<Backend> create(std::string& why);
+
+    // Before the first frame, from the thread that made the engine.
+    /// The formats of `accepted` in which the engine can share its images with the window, the best first. Empty: it cannot, and
+    /// `why` says so.
+    [[nodiscard]] virtual std::vector<SharedFormat> sharedFormats(const std::vector<SharedFormat>& accepted, std::string& why) = 0;
+    /// Draws the probe of `format`. The frames are shared in the format of the last probe drawn. False: `why` says what failed.
+    [[nodiscard]] virtual bool shareProbe(const SharedFormat& format, SharedProbe& probe, std::string& why) = 0;
 
     // From the thread that draws.
     [[nodiscard]] virtual std::string deviceName() const = 0;
