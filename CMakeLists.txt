@@ -9,7 +9,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 project(
     VoxelKit
-    VERSION 0.1.0
+    VERSION 1.0.0
     DESCRIPTION "Volumes in space and time in modern C++: readers without dependencies and a Vulkan viewer with a WebFront interface"
     LANGUAGES CXX
 )
