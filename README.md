@@ -4,10 +4,10 @@
 windows, under an interface made with [WebFront](https://github.com/BareNative/WebFront). C++23 modules, no third-party library to
 read the files.
 
-![A rat brain, its vessels seen through thick oblique cuts](docs/images/ratbrain.jpg)
+![A beating heart: a length and a region are measured, the volume is turned, and the beat plays](docs/images/heart.gif)
 
-*The vessels of a rat brain (570 × 502 × 548 samples): the volume in space, and three linked cuts, each 2200 units thick and showing
-its brightest sample, as an angiography does.*
+*A heart through one beat (gated CT, ten instants): a length is measured on a cut, then a region, whose area, mean and curve over
+the beat are read; the volume is turned in space, and the beat plays. The film of [docs/heart.txt](docs/heart.txt).*
 
 ## What it does
 
@@ -34,9 +34,10 @@ its brightest sample, as an angiography does.*
   speaks English or French and takes the colour you choose; the language, the colour and the places of the panels are kept from
   one session to the next.
 
-![The probe: one thick cut placed by hand in the vessels of the rat brain](docs/images/probe.jpg)
+![The probe in the vessels of a rat brain: one thick cut, tilted, slid and turned by hand](docs/images/probe.gif)
 
-![A beating heart, with a region and the curve of its mean over the beat](docs/images/heart.jpg)
+*The probe in the vessels of a rat brain (570 × 502 × 548 samples): one cut held by hand in space, tilted, thickened to 350 units to
+show its brightest sample as an angiography does, then slid and turned. The film of [docs/probe.txt](docs/probe.txt).*
 
 ![The gallery](docs/images/gallery.jpg)
 

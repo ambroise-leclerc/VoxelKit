@@ -1,0 +1,26 @@
+# A beating heart measured: a length, then a region whose mean is followed over the beat, while the volume turns and plays.
+# voxelkit ct-cardio --script docs/heart.txt --record captures --window 1400x900
+wait 10
+js voxelkit.set({language: 'en'})
+wait 1
+begin heart 12
+wait 1.6
+js webFront.cppFunction('viewer.play')(false); webFront.cppFunction('viewer.seek')(3)
+wait 0.6
+js webFront.cppFunction('viewer.tool')(3)
+wait 0.5
+drag 760 280 830 380 0.9
+wait 0.6
+js webFront.cppFunction('viewer.tool')(5)
+wait 0.5
+drag 850 260 910 320 0.9
+wait 0.8
+js webFront.cppFunction('viewer.tool')(0)
+wait 0.4
+drag 250 300 380 260 1.4
+wait 0.3
+js webFront.cppFunction('viewer.play')(true)
+wait 2.6
+end
+expect voxelkit.state().annotations.length === 2
+shot heart

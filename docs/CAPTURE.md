@@ -42,8 +42,9 @@ itself goes to `state/` in the folder of the images, or in the current folder wi
 makes the images independent of the system.
 
 The pointer of a scenario goes to the engine, not to the page: a button of the page is pressed with `js`, as
-[panels.txt](panels.txt) does, and `hover` shows where. The two animations of the README are the films of [tour.txt](tour.txt) and
-of `panels.txt`, their images reduced and put together as GIF.
+[panels.txt](panels.txt) does, and `hover` shows where. The animations of the README are the films of [heart.txt](heart.txt),
+[probe.txt](probe.txt), [tour.txt](tour.txt) and
+`panels.txt`, their images reduced and put together as GIF.
 
 A command of the engine sent by `js` is not yet applied when the next line starts: put a short `wait` before a gesture that depends
 on it.

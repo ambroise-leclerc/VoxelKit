@@ -1,0 +1,30 @@
+# The probe in a volume of vessels: one cut, tilted, thickened to show its brightest sample, then slid, turned and tilted by hand.
+# voxelkit <volume> --script docs/probe.txt --record captures --window 1400x900
+wait 2
+js voxelkit.set({language: 'en'})
+settle 60
+js voxelkit.set({layout: 'probe', tab: 'cuts'})
+wait 3
+begin probe 12
+wait 0.8
+drag 398 363 500 400 1.4
+wait 0.8
+js const s = voxelkit.state().settings; webFront.cppFunction('viewer.set')(Object.values({...s, slicePalette: 7, palette: 3, modeA: 1}))
+wait 0.8
+js webFront.cppFunction('viewer.modifiers')(2)
+wait 0.3
+wheel 300 300 -1400 1.6
+js webFront.cppFunction('viewer.modifiers')(0)
+wait 1.0
+drag 398 481 330 520 1.4
+wait 0.8
+drag 417 633 470 655 1.4
+wait 0.8
+drag 426 443 380 425 1.4
+wait 0.8
+drag 330 520 400 480 1.4
+wait 1.4
+end
+print JSON.stringify([voxelkit.state().settings.thicknessA, voxelkit.state().settings.modeA])
+expect voxelkit.state().settings.thicknessA > 100
+shot probe
