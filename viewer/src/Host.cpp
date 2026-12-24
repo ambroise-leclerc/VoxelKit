@@ -16,6 +16,7 @@
 #include <webfront/components/graphics/Desktop.hpp>
 #include <webfront/components/graphics/RegionChannel.hpp>
 #include <webfront/components/graphics/Session.hpp>
+#include <webfront/services/preferences/PreferencesService.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -26,11 +27,14 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <future>
 #include <iostream>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -215,13 +219,40 @@ class Loop {
     std::jthread worker;
 };
 
-/// What the page is told, whichever thread it comes from.
+/// What the pages are told, whichever thread it comes from: the page of the window, and those of the panels that left it for a
+/// window of their own.
 class Page {
    public:
+    /// The page of the window. A volume named on the command line may be read before the page is there: it is told of it now.
     void attach(App::UI next) {
-        const std::scoped_lock lock{mutex};
-        ui = std::move(next);
+        std::optional<VolumeSummary> shown;
+        std::vector<Annotation> drawn;
+        {
+            const std::scoped_lock lock{mutex};
+            ui = next;
+            shown = volume;
+            drawn = annotations;
+        }
+        if (!shown) return;
+        send(next, "voxelkit.onVolume", *shown);
+        send(next, "voxelkit.onAnnotations", drawn);
     }
+    /// The page of a panel in its own window: it is told what the volume is, as the page of the window was.
+    void join(const App::UI& next) {
+        std::optional<VolumeSummary> shown;
+        std::vector<Annotation> drawn;
+        {
+            const std::scoped_lock lock{mutex};
+            std::erase_if(panels, [&](const App::UI& known) { return known == next || !known.isEmbeddedView(); });
+            panels.push_back(next);
+            shown = volume;
+            drawn = annotations;
+        }
+        if (!shown) return;
+        send(next, "voxelkit.onVolume", *shown);
+        send(next, "voxelkit.onAnnotations", drawn);
+    }
+    /// To the page of the window.
     template <typename... Arguments>
     void call(const char* function, const Arguments&... arguments) {
         std::optional<App::UI> target;
@@ -229,17 +260,50 @@ class Page {
             const std::scoped_lock lock{mutex};
             target = ui;
         }
-        if (!target) return;
+        if (target) send(*target, function, arguments...);
+    }
+    /// To every page.
+    template <typename... Arguments>
+    void tell(const char* function, const Arguments&... arguments) {
+        for (const auto& target : everyPage()) send(target, function, arguments...);
+    }
+    /// To every page but the one that says it.
+    template <typename... Arguments>
+    void relay(const App::UI& from, const char* function, const Arguments&... arguments) {
+        for (const auto& target : everyPage())
+            if (!(target == from)) send(target, function, arguments...);
+    }
+    void keep(const VolumeSummary& shown) {
+        const std::scoped_lock lock{mutex};
+        volume = shown;
+        annotations.clear();
+    }
+    void keep(const std::vector<Annotation>& drawn) {
+        const std::scoped_lock lock{mutex};
+        annotations = drawn;
+    }
+
+   private:
+    template <typename... Arguments>
+    static void send(const App::UI& target, const char* function, const Arguments&... arguments) {
         try {
-            target->jsFunction(function)(arguments...);
+            target.jsFunction(function)(arguments...);
         } catch (...) {
             // A page that closed has nothing to receive; the engine goes on.
         }
     }
+    std::vector<App::UI> everyPage() {
+        const std::scoped_lock lock{mutex};
+        std::vector<App::UI> all = panels;
+        if (ui) all.push_back(*ui);
+        return all;
+    }
 
-   private:
     std::mutex mutex;
     std::optional<App::UI> ui;
+    std::vector<App::UI> panels;
+    std::optional<VolumeSummary> volume;  ///< What a page that comes later is told.
+    std::vector<Annotation> annotations;
 };
 
 struct Shared {
@@ -251,13 +315,123 @@ struct Shared {
     }
 };
 
-void installCommands(App& app, Backend& backend, Page& page, Shared& shared, const std::function<void(bool)>& fullscreen, const std::function<void()>& ready) {
+/// The windows of the panels that left the application's: each shows the page with one panel alone. A page asks from the thread
+/// of the server; the windows are made, served and ended on the thread of the interface, by `service()`.
+class Satellites {
+   public:
+    Satellites(App& a, const Desk& d, Page& p) : app(a), desk(d), page(p) {}
+
+    /// Where the page is served, once it is.
+    void serveFrom(std::string origin) { address = std::move(origin); }
+    void open(std::string panel, std::string title, int width, int height) {
+        const std::scoped_lock lock{mutex};
+        orders.push_back({std::move(panel), std::move(title), width, height, true});
+    }
+    void close(std::string panel) {
+        const std::scoped_lock lock{mutex};
+        orders.push_back({std::move(panel), {}, 0, 0, false});
+    }
+    /// Thread of the interface: does what the pages asked, and tells the page of the window of each panel whose window closed.
+    void service() {
+        std::vector<Order> asked;
+        {
+            const std::scoped_lock lock{mutex};
+            asked.swap(orders);
+        }
+        for (const auto& order : asked) {
+            const auto known = std::ranges::find(windows, order.panel, &Shown::panel);
+            if (!order.open) {
+                if (known != windows.end()) known->window->close();
+            } else if (known == windows.end())
+                show(order);
+        }
+        for (auto shown = windows.begin(); shown != windows.end();) {
+            if (shown->attaching.valid() && shown->attaching.wait_for(0s) == std::future_status::ready) {
+                if (auto attached = shown->attaching.get()) shown->session = std::make_shared<gfx::Session>(std::move(*attached));
+                else {
+                    std::cerr << "voxelkit: the window of a panel shows no page: " << attached.error().message << '\n';
+                    shown->window->close();
+                }
+            }
+            if (shown->window->closed()) {
+                const auto panel = shown->panel;
+                shown = windows.erase(shown);
+                page.call("voxelkit.onDocked", panel);
+            } else
+                ++shown;
+        }
+    }
+    /// Thread of the interface, before the application's window ends.
+    void end() {
+        for (auto& shown : windows) shown.window->close();
+        windows.clear();
+    }
+
+   private:
+    struct Order {
+        std::string panel, title;
+        int width, height;
+        bool open;
+    };
+    struct Shown {
+        std::string panel;
+        std::shared_ptr<Window> window;
+        std::future<gfx::DesktopAttachment> attaching;
+        std::shared_ptr<gfx::Session> session;  ///< Ends before its window: the members are destroyed in reverse.
+    };
+
+    void show(const Order& order) {
+        try {
+            auto made = desk.satellite(order.title, order.width, order.height);
+            if (!made) throw std::runtime_error("here the panels stay in the window");
+            gfx::AttachOptions attach;
+            attach.capabilities = Desk::satelliteRequest();
+            attach.url = address + "/index.html?panel=" + order.panel;
+            attach.proofs = app.viewProofs();
+            made->show();
+            auto attaching = gfx::attachDesktop(made->interfaceLoop().executor(), made, std::move(attach));
+            windows.push_back({order.panel, std::move(made), std::move(attaching), nullptr});
+        } catch (const std::exception& error) {
+            std::cerr << "voxelkit: no window for a panel: " << error.what() << '\n';
+            page.call("voxelkit.onDocked", order.panel);
+        }
+    }
+
+    App& app;
+    const Desk& desk;
+    Page& page;
+    std::string address;
+    std::mutex mutex;
+    std::vector<Order> orders;
+    std::vector<Shown> windows;
+};
+
+void installCommands(App& app, Backend& backend, Page& page, Shared& shared, Satellites& satellites, const std::function<void(bool)>& fullscreen, const std::function<void()>& ready) {
     // Only the view of this window may command the engine: a page of the browser that finds the port proves nothing.
     const auto own = webfront::callers::localClient;
     app.cppFunction("viewer.attach", [&, ready](App::UI ui) {
         page.attach(ui);
         ready();  // the page is there: what covered the window while it came can go
         return backend.deviceName();
+    }, own);
+    // The page of a panel that has a window of its own.
+    app.cppFunction("viewer.join", [&](App::UI ui) {
+        page.join(ui);
+        page.call("voxelkit.onJoined");  // the page of the window says what the pages share: the language, the views
+        return backend.deviceName();
+    }, own);
+    app.cppFunction("viewer.detaches", [] { return Desk::detaches; }, own);
+    app.cppFunction("viewer.detach", [&](std::string panel, std::string title, int width, int height) {
+        // The panel names a page of the application, never an address.
+        if (panel != "inspector" && panel != "help") throw std::invalid_argument("no such panel");
+        if (title.size() > 96 || std::ranges::any_of(title, [](unsigned char c) { return c < 0x20; })) throw std::invalid_argument("a title is one short line");
+        satellites.open(std::move(panel), std::move(title), std::clamp(width, 280, 1600), std::clamp(height, 240, 1600));
+    }, own);
+    app.cppFunction("viewer.dock", [&](std::string panel) { satellites.close(std::move(panel)); }, own);
+    // What the pages share and the engine does not hold: one says it, the others hear it.
+    app.cppFunction("viewer.share", [&](App::UI ui, std::string state) {
+        if (state.size() > 4096) throw std::invalid_argument("too much to share");
+        page.relay(ui, "voxelkit.onShared", state);
     }, own);
     app.cppFunction("viewer.catalogue", [&] { return backend.catalogue(); }, own);
     app.cppFunction("viewer.open", [&](std::string uri, std::string dataset) { backend.open(uri, dataset); }, own);
@@ -317,12 +491,18 @@ void installCommands(App& app, Backend& backend, Page& page, Shared& shared, con
         for (const auto& l : labels) values.insert(values.end(), {l.x, l.y, l.visible, l.id, l.view});
         page.call("voxelkit.onFrame", values);
     };
-    backend.onVolume = [&page](const VolumeSummary& volume) { page.call("voxelkit.onVolume", volume); };
-    backend.onAnnotations = [&page](const std::vector<Annotation>& annotations) { page.call("voxelkit.onAnnotations", annotations); };
-    backend.onProgress = [&page](const std::string& stage, double fraction) { page.call("voxelkit.onProgress", stage, fraction); };
+    backend.onVolume = [&page](const VolumeSummary& volume) {
+        page.keep(volume);
+        page.tell("voxelkit.onVolume", volume);
+    };
+    backend.onAnnotations = [&page](const std::vector<Annotation>& annotations) {
+        page.keep(annotations);
+        page.tell("voxelkit.onAnnotations", annotations);
+    };
+    backend.onProgress = [&page](const std::string& stage, double fraction) { page.tell("voxelkit.onProgress", stage, fraction); };
     backend.onError = [&page](const std::string& message) {
         std::cerr << "voxelkit: " << message << '\n';
-        page.call("voxelkit.onError", message);
+        page.tell("voxelkit.onError", message);
     };
 }
 
@@ -330,7 +510,11 @@ void installCommands(App& app, Backend& backend, Page& page, Shared& shared, con
 /// those of the window do; a ring on the page shows where the finger is.
 class Scenario {
    public:
-    Scenario(Window& w, const Desk& d, Backend& b, std::string directory) : window(w), desk(d), backend(b), output(std::move(directory)) { std::filesystem::create_directories(output); }
+    /// `serve` is called while the window lives, for what else the thread of the interface has to do.
+    Scenario(Window& w, const Desk& d, Backend& b, std::string directory, std::function<void()> serve)
+        : window(w), desk(d), backend(b), output(std::move(directory)), service(std::move(serve)) {
+        std::filesystem::create_directories(output);
+    }
 
     int play(const std::string& path) {
         std::ifstream file(path);
@@ -446,6 +630,7 @@ class Scenario {
                 failed = !shoot(recording + file) || failed;
             }
             if (!window.pump()) std::this_thread::sleep_for(1ms);
+            service();
         } while (Clock::now() < until && !window.closed());
     }
     void finish() {
@@ -473,6 +658,7 @@ class Scenario {
     const Desk& desk;
     Backend& backend;
     std::string output, recording;
+    std::function<void()> service;
     double rate{30};
     int images{0};
     Clock::time_point started;
@@ -515,7 +701,18 @@ int run(const Options& options) {
     App app{webfront::WebFrontConfig{.port = "0"}};
     gfx::RegionChannel<App> regions{router, [&shared] { return shared.get(); }};
     regions.install(app);
-    installCommands(app, *backend, page, shared, [&desk](bool on) { desk.fullscreen(on); }, [&desk] { desk.uncover(); });
+    // What the page keeps from one session to the next: its language, its colour, where its panels are. A scenario starts from
+    // nothing, and keeps what it changes beside its images.
+    webfront::services::PreferencesOptions kept;
+    kept.name = "voxelkit";
+    if (!options.script.empty()) {
+        kept.directory = std::filesystem::path(options.recordDirectory.empty() ? "." : options.recordDirectory) / "state";
+        std::error_code ignored;
+        std::filesystem::remove(kept.directory / "voxelkit.preferences.json", ignored);
+    }
+    const webfront::services::Preferences<App> preferences{app, std::move(kept)};
+    Satellites satellites{app, desk, page};
+    installCommands(app, *backend, page, shared, satellites, [&desk](bool on) { desk.fullscreen(on); }, [&desk] { desk.uncover(); });
     app.start();
     const auto port = ServerOnly::port();
     if (port.empty()) {
@@ -525,6 +722,7 @@ int run(const Options& options) {
 
     gfx::AttachOptions attach;
     attach.capabilities = desk.request();
+    satellites.serveFrom("http://127.0.0.1:" + port);
     attach.url = "http://127.0.0.1:" + port + "/index.html";
     attach.proofs = app.viewProofs();
     auto attaching = gfx::attachDesktop(window->interfaceLoop().executor(), window, std::move(attach));
@@ -546,9 +744,14 @@ int run(const Options& options) {
     int status = 0;
     {
         Loop loop{session->surface(), *backend, *queue, desk, options.script.empty()};
-        if (!options.script.empty()) status = Scenario{*window, desk, *backend, options.recordDirectory.empty() ? "." : options.recordDirectory}.play(options.script);
+        if (!options.script.empty())
+            status = Scenario{*window, desk, *backend, options.recordDirectory.empty() ? "." : options.recordDirectory, [&satellites] { satellites.service(); }}.play(options.script);
         else
-            while (!window->closed()) pumpFor(*window, 20ms);
+            while (!window->closed()) {
+                pumpFor(*window, 20ms);
+                satellites.service();
+            }
+        satellites.end();
         window->routeInputs({});
         window->close();
         window->pump();

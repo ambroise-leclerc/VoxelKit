@@ -28,6 +28,10 @@ const paths: Record<string, string> = {
     cuts: 'M4.500 4.500h4v15h-4zM10 4.500h4v15h-4zM15.500 4.500h4v15h-4z',
     grow: 'M14 4.500h5.500V10M19.500 4.500L13 11M10 19.500H4.500V14M4.500 19.500L11 13',
     minus: 'M6 12h12', plus: 'M6 12h12M12 6v12',
+    grip: 'M9 6.500v.010M15 6.500v.010M9 12v.010M15 12v.010M9 17.500v.010M15 17.500v.010',
+    detach: 'M13.500 4.500h6v6M19.500 4.500l-8 8M10 6.500H4.500v13h13V14',
+    attach: 'M10.500 19.500h-6v-6M4.500 19.500l8-8M14 17.500h5.500v-13h-13V10',
+    sliders: 'M5 7h9M18 7h1M5 12h1M10 12h9M5 17h7M16 17h3M16 5v4M8 10v4M14 15v4',
 };
 export function Icon({name, size = 20}: {name: string; size?: number}) {
     return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

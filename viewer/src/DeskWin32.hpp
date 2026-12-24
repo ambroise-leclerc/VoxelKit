@@ -45,10 +45,55 @@ class Desk {
         options.layout = webfront::frontend::win32surface::Layout::overlay;
         options.background = 0x070910;  // of the page, so that the window is the application's from its first image
         // A folder that stays: WebFront keeps there the proof of `qualifyOverlay()`, and the next starts measure nothing.
-        wchar_t local[MAX_PATH]{};
-        if (const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH); length > 0 && length < MAX_PATH)
-            options.profileFolder = std::filesystem::path(local) / "VoxelKit" / "WebView2";
+        options.profileFolder = profile();
         return Window::create(options);
+    }
+    /// A panel of the page can leave the window for one of its own.
+    static constexpr bool detaches = true;
+    /// What a window made by `satellite()` is asked for: it holds a page and no scene.
+    [[nodiscard]] static gfx::Request satelliteRequest() {
+        return {.preferred = {gfx::Composition::adjacentViewport, gfx::Presentation::nativeTarget, gfx::InputRouting::toolkit}, .fallbacks = {}};
+    }
+    /// A window for a panel of the page alone, hidden, beside the application's, which owns it: it stays above it, has no button
+    /// in the task bar and leaves with it. `title` is UTF-8; the size is that of the page, in logical units. Throws when no
+    /// window can be made.
+    [[nodiscard]] std::shared_ptr<Window> satellite(const std::string& title, int width, int height) const {
+        webfront::frontend::win32surface::Options options;
+        const int length = MultiByteToWideChar(CP_UTF8, 0, title.data(), static_cast<int>(title.size()), nullptr, 0);
+        options.title.resize(static_cast<std::size_t>((std::max)(length, 0)));
+        if (length > 0) MultiByteToWideChar(CP_UTF8, 0, title.data(), static_cast<int>(title.size()), options.title.data(), length);
+        options.layout = webfront::frontend::win32surface::Layout::panel;
+        // The page is the column of the layout: wider than any screen, it takes the whole window whatever size the user gives it.
+        options.panelWidth = 20000;
+        options.width = 1;
+        options.height = height;
+        options.background = 0x0a0d16;
+        options.profileFolder = profile();
+        auto made = Window::create(options);
+        const HWND handle = made->nativeWindow(), owner = window->nativeWindow();
+        if (!handle || !owner) return made;
+        const auto before = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        SetWindowLongPtrW(handle, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(owner));
+        SetWindowLongPtrW(handle, GWL_STYLE, GetWindowLongPtrW(handle, GWL_STYLE) & ~static_cast<LONG_PTR>(WS_MINIMIZEBOX | WS_MAXIMIZEBOX));
+        const UINT dpi = GetDpiForWindow(owner);
+        RECT wanted{0, 0, MulDiv(width, static_cast<int>(dpi), 96), MulDiv(height, static_cast<int>(dpi), 96)};
+        AdjustWindowRectExForDpi(&wanted, static_cast<DWORD>(GetWindowLongPtrW(handle, GWL_STYLE)), FALSE, static_cast<DWORD>(GetWindowLongPtrW(handle, GWL_EXSTYLE)), dpi);
+        RECT beside{};
+        MONITORINFO monitor{};
+        monitor.cbSize = sizeof(MONITORINFO);
+        if (GetWindowRect(owner, &beside) && GetMonitorInfoW(MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST), &monitor)) {
+            // To the right of the application when the screen has the room, else over its right side, and whole on the screen.
+            const RECT& work = monitor.rcWork;
+            const int w = (std::min)(static_cast<int>(wanted.right - wanted.left), static_cast<int>(work.right - work.left));
+            const int h = (std::min)(static_cast<int>(wanted.bottom - wanted.top), static_cast<int>(work.bottom - work.top));
+            const int right = static_cast<int>(beside.right);
+            const int x = (std::clamp)(right + 8 + w <= work.right ? right + 8 : right - w - 24, static_cast<int>(work.left), static_cast<int>(work.right) - w);
+            const int y = (std::clamp)(static_cast<int>(beside.top) + 48, static_cast<int>(work.top), static_cast<int>(work.bottom) - h);
+            SetWindowPos(handle, nullptr, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        }
+        SetThreadDpiAwarenessContext(before);
+        made->refresh();
+        return made;
     }
     explicit Desk(std::shared_ptr<Window> w) : window(std::move(w)) {}
 
@@ -164,6 +209,12 @@ class Desk {
     }
 
    private:
+    /// The folder of the web views, that stays from one start to the next; empty when the system names none.
+    static std::filesystem::path profile() {
+        wchar_t local[MAX_PATH]{};
+        if (const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH); length > 0 && length < MAX_PATH) return std::filesystem::path(local) / "VoxelKit" / "WebView2";
+        return {};
+    }
     static constexpr UINT fadeMessage = WM_APP + 71;
     static constexpr UINT_PTR fadeTimer = 1, lateTimer = 2;
 

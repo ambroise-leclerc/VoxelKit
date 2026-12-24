@@ -64,6 +64,12 @@ const call = async <R = void>(name: string, ...args: unknown[]): Promise<R | und
 
 export const viewer = {
     attach: () => call<string>('viewer.attach'),
+    /// For the page of a panel that has a window of its own: it is told the volume as the page of the window was.
+    join: () => call<string>('viewer.join'),
+    detaches: async () => (await call<boolean>('viewer.detaches')) === true,
+    detach: (panel: string, title: string, width: number, height: number) => call('viewer.detach', panel, title, width, height),
+    dock: (panel: string) => call('viewer.dock', panel),
+    share: (state: string) => call('viewer.share', state),
     catalogue: async () => Array.from((await call<any[][]>('viewer.catalogue')) ?? []).map(toSource),
     files: async (directory: string) => {
         const answer = await call<[string, any[][]]>('viewer.files', directory);

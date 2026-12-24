@@ -1,10 +1,11 @@
 import {AnimatePresence, motion} from 'motion/react';
 import {useEffect, useRef, useState} from 'react';
 import {type Annotation, type Settings, viewer} from '../bridge';
-import {Glass, soft, spring} from '../glass';
+import {Grip, Panel, spring} from '../glass';
 import {t} from '../i18n';
-import {Icon} from '../icons';
-import {area, change, get, length, number, open, preset, set, toast, useStore, type Tab} from '../store';
+import {Icon, Mark} from '../icons';
+import type {Box} from '../panels';
+import {area, change, detach, dock, get, length, number, open, preset, set, toast, useStore, type Tab} from '../store';
 import {inks, viewNames, viewTints} from './Workspace';
 
 /// The colormaps of the engine: one is chosen, and the name of the one under the pointer is read.
@@ -136,7 +137,7 @@ function Cuts() {
             </section>;
         })}
         <h3>{t('Views')}</h3>
-        <div className="buttons">
+        <div className="buttons wrap">
             {([['reset', 'Reset'], ['fit', 'Fit'], ['front', 'Front'], ['side', 'Side'], ['top', 'Top']] as const).map(([name, label]) =>
                 <button key={name} onClick={() => void viewer.viewpoint(name)}>{t(label)}</button>)}
         </div>
@@ -161,7 +162,7 @@ function Note({note, unit}: {note: Annotation; unit: string}) {
             <button className="note-kind" onClick={() => void viewer.editAnnotation(note.id, note.text, (note.colour + 1) % 5)} title={t('Colours')}><Icon name={kinds[note.kind]} size={17} /></button>
             <input defaultValue={note.text} placeholder={t('A few words…')} maxLength={120} onChange={(e) => void viewer.editAnnotation(note.id, e.target.value, note.colour)} />
             <button onClick={() => void viewer.focusAnnotation(note.id)} title={t('Fit')}><Icon name="target" size={17} /></button>
-            <button onClick={() => void viewer.removeAnnotation(note.id)} title={t('Remove all').split(' ')[0]}><Icon name="trash" size={17} /></button>
+            <button onClick={() => void viewer.removeAnnotation(note.id)} title={t('Remove')}><Icon name="trash" size={17} /></button>
         </div>
         <div className="note-facts">
             {measured && <span>{measured}</span>}
@@ -175,7 +176,7 @@ function Notes() {
     const notes = useStore((s) => s.annotations), unit = useStore((s) => s.volume?.unit ?? '');
     const save = async () => { const path = await viewer.exportAnnotations(); if (path) toast('picture', `${t('Annotations saved')} · ${path}`); };
     return <>
-        {notes.length === 0 && <p className="empty">{t('No annotation yet. Pick a tool on the left and draw on a cut.')}</p>}
+        {notes.length === 0 && <p className="empty">{t('No annotation yet. Pick a tool and draw on a cut.')}</p>}
         <ul className="notes"><AnimatePresence initial={false}>{notes.map((note) => <Note key={note.id} note={note} unit={unit} />)}</AnimatePresence></ul>
         {notes.length > 0 && <div className="buttons">
             <button onClick={() => void save()}><Icon name="save" size={16} />{t('Export')}</button>
@@ -205,9 +206,9 @@ function Facts() {
 }
 
 const tabs: [Tab, string][] = [['look', 'Look'], ['cuts', 'Cuts'], ['notes', 'Notes'], ['facts', 'Facts']];
-export function Inspector() {
+function Sheets() {
     const tab = useStore((s) => s.tab), count = useStore((s) => s.annotations.length);
-    return <Glass radius={26} className="inspector" initial={{x: 380, opacity: 0}} animate={{x: 0, opacity: 1}} exit={{x: 380, opacity: 0}} transition={soft}>
+    return <>
         <nav className="tabs">{tabs.map(([name, label]) =>
             <button key={name} className={tab === name ? 'on' : ''} onClick={() => set({tab: name})}>
                 {tab === name && <motion.i layoutId="tab" transition={spring} />}<span>{t(label)}{name === 'notes' && count > 0 && <sup>{count}</sup>}</span>
@@ -219,5 +220,28 @@ export function Inspector() {
                 </motion.div>
             </AnimatePresence>
         </div>
-    </Glass>;
+    </>;
+}
+/// The inspector in the window: a panel that moves, and that leaves for a window of its own where the system makes one.
+export function Inspector({box}: {box: Box}) {
+    const detaches = useStore((s) => s.detaches);
+    return <Panel name="inspector" box={box} sized="both" radius={26} className="inspector">
+        <header className="panel-head">
+            <Grip name="inspector" upright /><b>{t('Inspector')}</b>
+            {detaches && <button onClick={() => detach('inspector')} title={t('Detach in its own window')} aria-label={t('Detach in its own window')}><Icon name="detach" size={17} /></button>}
+            <button onClick={() => set({inspector: false})} title={t('Close')} aria-label={t('Close')}><Icon name="close" size={17} /></button>
+        </header>
+        <Sheets />
+    </Panel>;
+}
+/// The inspector alone, in its own window: it takes all of it.
+export function InspectorWindow() {
+    const name = useStore((s) => s.volume?.name ?? '');
+    return <div className="inspector alone">
+        <header className="panel-head">
+            <span className="brand-mark"><Mark size={22} /></span><b>{name || t('Inspector')}</b>
+            <button onClick={() => dock('inspector')} title={t('Put back in the window')} aria-label={t('Put back in the window')}><Icon name="attach" size={17} /></button>
+        </header>
+        <Sheets />
+    </div>;
 }

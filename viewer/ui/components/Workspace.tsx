@@ -77,7 +77,7 @@ function View({view, box}: {view: number; box: Box}) {
                 <i />{t(probing && view === 1 ? 'Probe' : viewNames[view])}
                 {view > 0 && thickness > 0 && <button className="chip" title={t('Thickness')} onClick={() => change({[thicknessKeys[view - 1]]: 0})}>{length(thickness, unit, 2)}</button>}
             </div>
-            <button className="view-grow" data-webfront-region="" onClick={grow} title={t(big ? 'Four views' : 'Space first')}><Icon name={big ? 'four' : 'grow'} size={16} /></button>
+            <button className="view-grow" data-webfront-region="" onClick={grow} title={t(big ? 'Four views' : view === 0 ? 'Space first' : 'One cut first')}><Icon name={big ? 'four' : 'grow'} size={16} /></button>
             {probing && view === 0 && <div className="hint">{t('Drag the centre to slide the cut, the white handle to tilt it, the ring to turn it')}</div>}
             {view > 0 && <div className="scale"><div ref={bar} /><span ref={barText} /></div>}
             <div className="probe" ref={probe} />
@@ -109,16 +109,16 @@ function Labels() {
     return <div className="labels" ref={host} />;
 }
 
-export function Stage() {
-    const layout = useStore((s) => s.layout), main = useStore((s) => s.main), inspector = useStore((s) => s.inspector), hidden = useStore((s) => s.hidden);
-    const timed = useStore((s) => (s.volume?.instants ?? 1) > 1);
+/// The views, in what the panels leave them: `inset` is the room the panels took against each edge of the window.
+export function Stage({inset}: {inset: {l: number; t: number; r: number; b: number}}) {
+    const layout = useStore((s) => s.layout), main = useStore((s) => s.main), hidden = useStore((s) => s.hidden);
     const [size, setSize] = useState({w: innerWidth, h: innerHeight});
     useEffect(() => { const resized = () => setSize({w: innerWidth, h: innerHeight}); addEventListener('resize', resized); return () => removeEventListener('resize', resized); }, []);
-    const inset = hidden ? {l: 12, t: 12, r: 12, b: 12} : {l: 86, t: 78, r: inspector ? 352 : 14, b: timed ? 96 : 14};
-    const W = Math.max(200, size.w - inset.l - inset.r), H = Math.max(160, size.h - inset.t - inset.b);
+    const room = hidden ? {l: 12, t: 12, r: 12, b: 12} : inset;
+    const W = Math.max(200, size.w - room.l - room.r), H = Math.max(160, size.h - room.t - room.b);
     const boxes = useMemo(() => arrange(layout, main, W, H), [layout, main, W, H]);
     return <>
-        <motion.div className="stage" initial={false} animate={{left: inset.l, top: inset.t, width: W, height: H}} transition={soft}>
+        <motion.div className="stage" initial={false} animate={{left: room.l, top: room.t, width: W, height: H}} transition={soft}>
             {boxes.map((box, view) => <View key={view} view={view} box={box} />)}
         </motion.div>
         <Labels />

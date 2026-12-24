@@ -1,10 +1,11 @@
 import {AnimatePresence, motion} from 'motion/react';
 import {useEffect, useRef} from 'react';
 import {T, viewer} from '../bridge';
-import {Glass, soft, spring} from '../glass';
-import {t} from '../i18n';
+import {Glass, Grip, Panel, soft, spring} from '../glass';
+import {languages, t} from '../i18n';
 import {Icon, Mark} from '../icons';
-import {length, onFrame, set, setTool, takePicture, useStore, type Layout} from '../store';
+import type {Box, Edge} from '../panels';
+import {accents, chooseAccent, chooseLanguage, detach, dock, length, onFrame, resetPanels, role, set, setTool, takePicture, useStore, type Layout} from '../store';
 
 export const tools: [string, string, string][] = [
     ['navigate', 'Navigate', 'V'], ['window', 'Window', 'W'], ['mark', 'Mark', 'M'], ['distance', 'Distance', 'D'], ['note', 'Note', 'N'], ['ellipse', 'Ellipse', 'E'],
@@ -12,42 +13,79 @@ export const tools: [string, string, string][] = [
 ];
 const layouts: [Layout, string, string][] = [['four', 'four', 'Four views'], ['space', 'space', 'Space first'], ['cuts', 'cuts', 'Three cuts'], ['probe', 'probe', 'Probe']];
 
-export function Island() {
+/// The inspector shows, hides, or comes back from its own window.
+export const toggleInspector = (shown: boolean, away: boolean) => { if (away) dock('inspector'); else set({inspector: !shown}); };
+
+export function Island({box}: {box: Box}) {
     const volume = useStore((s) => s.volume), layout = useStore((s) => s.layout), inspector = useStore((s) => s.inspector), fullscreen = useStore((s) => s.fullscreen);
+    const away = useStore((s) => s.detached.inspector), preferences = useStore((s) => s.preferences);
     const rate = useRef<HTMLSpanElement>(null);
     useEffect(() => onFrame((frame) => {
         if (rate.current) rate.current.textContent = frame[T.fps] > 0.5 ? `${Math.round(frame[T.fps])} fps` : '';
     }), []);
     if (!volume) return null;
     const size = `${volume.sizeX} × ${volume.sizeY} × ${volume.sizeZ}${volume.instants > 1 ? ` × ${volume.instants}` : ''}`;
-    return <Glass radius={23} className="island" initial={{y: -70, opacity: 0}} animate={{y: 0, opacity: 1}} exit={{y: -70, opacity: 0}} transition={soft}>
-        <button className="brand" onClick={() => set({gallery: true})} title={t('Gallery')}><Mark size={26} /></button>
+    // Under the island, its tips and the preferences open downwards; at the bottom of the window, upwards.
+    const low = box.y > innerHeight / 2;
+    return <Panel name="island" box={box} radius={23} className={`island ${low ? 'low' : ''}`}>
+        <Grip name="island" upright />
+        <button className="brand" onClick={() => set({gallery: true, preferences: false})} title={t('Gallery')}><Mark size={26} /></button>
         <div className="island-name"><b>{volume.name}</b><span className="dim">{size}{volume.sector ? '' : ` · ${length(volume.spacingX, volume.unit, 3)}`}</span></div>
-        <span className="dim rate" ref={rate} />
+        <span className="rate" ref={rate} />
         <div className="group">{layouts.map(([name, icon, label]) =>
             <button key={name} className={`tool ${layout === name || (name === 'space' && layout === 'cut') ? 'on' : ''}`} onClick={() => set({layout: name})} data-tip={t(label)}><Icon name={icon} /></button>)}</div>
         <div className="group">
             <button className="tool" onClick={() => void takePicture()} data-tip={`${t('Picture')} · P`}><Icon name="picture" /></button>
             <button className="tool" onClick={() => { set({fullscreen: !fullscreen}); void viewer.fullscreen(!fullscreen); }} data-tip={`${t('Full screen')} · F`}><Icon name="full" /></button>
             <button className="tool" onClick={() => set({help: true})} data-tip={`${t('Help')} · H`}><Icon name="help" /></button>
-            <button className={`tool ${inspector ? 'on' : ''}`} onClick={() => set({inspector: !inspector})} data-tip={`${t('Panel')} · I`}><Icon name="panel" /></button>
+            <button className={`tool ${preferences ? 'on' : ''}`} onClick={() => set({preferences: !preferences})} data-tip={t('Preferences')}><Icon name="sliders" /></button>
+            <button className={`tool ${inspector || away ? 'on' : ''}`} onClick={() => toggleInspector(inspector, away)} data-tip={`${t(away ? 'Put back in the window' : 'Panel')} · I`}><Icon name={away ? 'attach' : 'panel'} /></button>
         </div>
+    </Panel>;
+}
+
+/// The language, the colour of the interface and the place of its panels: kept from one session to the next.
+export function LanguageChoice() {
+    const language = useStore((s) => s.language);
+    return <div className="choice">{languages.map(([code, name]) =>
+        <button key={code} className={code === language ? 'on' : ''} onClick={() => chooseLanguage(code)} lang={code}>
+            {code === language && <motion.i layoutId={`language-${role}`} transition={spring} />}<span>{name}</span>
+        </button>)}</div>;
+}
+export function Preferences({island}: {island: Box}) {
+    const accent = useStore((s) => s.accent);
+    const width = 292, low = island.y > innerHeight / 2;
+    const left = Math.min(Math.max(island.x + island.w - width, 8), innerWidth - width - 8);
+    return <Glass radius={22} className="preferences" style={{left, width, ...(low ? {bottom: innerHeight - island.y + 10} : {top: island.y + island.h + 10})}} tint={[0.006, 0.009, 0.022, 0.62]}
+        initial={{opacity: 0, y: low ? 10 : -10, scale: 0.96}} animate={{opacity: 1, y: 0, scale: 1}} exit={{opacity: 0, y: low ? 10 : -10, scale: 0.96}} transition={spring}>
+        <button className="close small" onClick={() => set({preferences: false})} aria-label={t('Close')}><Icon name="close" size={16} /></button>
+        <h3>{t('Language')}</h3>
+        <LanguageChoice />
+        <h3>{t('Colour')}</h3>
+        <div className="accents">{accents.map(([first, second], n) =>
+            <button key={first} className={n === accent ? 'on' : ''} style={{background: `linear-gradient(135deg, ${first}, ${second})`}} onClick={() => chooseAccent(n)} aria-label={`${t('Colour')} ${n + 1}`} />)}</div>
+        <h3>{t('Panels')}</h3>
+        <p className="dim hint-text">{t('Drag a panel by its handle; near an edge it makes room for itself.')}</p>
+        <div className="buttons"><button onClick={resetPanels}><Icon name="turn" size={16} />{t('Put the panels back')}</button></div>
     </Glass>;
 }
 
-export function Dock() {
+export function Dock({box}: {box: Box}) {
     const tool = useStore((s) => s.tool);
-    return <Glass radius={24} className="dock" initial={{x: -90, opacity: 0}} animate={{x: 0, opacity: 1}} exit={{x: -90, opacity: 0}} transition={soft}>
+    // The names of the tools show on the side of the dock that has the room.
+    const side = box.x > innerWidth / 2 ? 'left' : 'right';
+    return <Panel name="dock" box={box} radius={24} className="dock">
+        <Grip name="dock" />
         {tools.map(([icon, label, key], n) =>
-            <motion.button key={icon} className={`tool ${tool === n ? 'on' : ''} ${n === 2 || n === 7 ? 'apart' : ''}`} whileHover={{scale: 1.1}} whileTap={{scale: 0.9}} onClick={() => setTool(n)} data-tip={`${t(label)} · ${key}`} data-side="right">
+            <motion.button key={icon} className={`tool ${tool === n ? 'on' : ''} ${n === 2 || n === 7 ? 'apart' : ''}`} whileHover={{scale: 1.1}} whileTap={{scale: 0.9}} onClick={() => setTool(n)} data-tip={`${t(label)} · ${key}`} data-side={side}>
                 {tool === n && <motion.i layoutId="tool" transition={spring} />}<Icon name={icon} size={22} />
             </motion.button>)}
-    </Glass>;
+    </Panel>;
 }
 
 const rates = [1, 2, 4, 8, 12, 16, 24, 30, 60];
-export function Timeline() {
-    const volume = useStore((s) => s.volume), inspector = useStore((s) => s.inspector);
+export function Timeline({box}: {box: Box}) {
+    const volume = useStore((s) => s.volume);
     const slider = useRef<HTMLInputElement>(null), text = useRef<HTMLSpanElement>(null), pace = useRef<HTMLSpanElement>(null), button = useRef<HTMLButtonElement>(null);
     const dragging = useRef(false), playing = useRef(true), rate = useRef(12);
     const seconds = volume?.frameSeconds ?? 0, count = volume?.instants ?? 1;
@@ -68,14 +106,20 @@ export function Timeline() {
         const nearest = rates.reduce((best, r, i) => Math.abs(r - rate.current) < Math.abs(rates[best] - rate.current) ? i : best, 0);
         void viewer.rate(rates[Math.min(rates.length - 1, Math.max(0, nearest + by))]);
     };
-    return <Glass radius={24} className="timeline" style={{right: inspector ? 352 : 14}} initial={{y: 100, opacity: 0}} animate={{y: 0, opacity: 1}} exit={{y: 100, opacity: 0}} transition={soft}>
+    return <Panel name="timeline" box={box} sized="width" radius={24} className="timeline">
+        <Grip name="timeline" upright />
         <button ref={button} className="play" onClick={() => void viewer.play(!playing.current)} aria-label={t('Play')}><Icon name="play" size={22} /><Icon name="pause" size={22} /></button>
         <input ref={slider} type="range" min={0} max={count - 1} step={0.01} defaultValue={0}
             onPointerDown={() => { dragging.current = true; void viewer.play(false); }} onPointerUp={() => { dragging.current = false; }}
             onChange={(e) => { e.target.style.setProperty('--part', String(Number(e.target.value) / (count - 1))); void viewer.seek(Number(e.target.value)); }} />
         <span className="dim instant" ref={text} />
         <div className="pace"><button onClick={() => faster(-1)} aria-label="-"><Icon name="minus" size={15} /></button><span className="dim" ref={pace} /><button onClick={() => faster(1)} aria-label="+"><Icon name="plus" size={15} /></button></div>
-    </Glass>;
+    </Panel>;
+}
+
+/// While a panel is dragged near an edge: the edge it will be taken against lights up.
+export function SnapHint({edge}: {edge: Edge | null}) {
+    return <AnimatePresence>{edge && <motion.div key={edge} className={`snap ${edge}`} initial={{opacity: 0}} animate={{opacity: 1}} exit={{opacity: 0}} transition={{duration: 0.18}} />}</AnimatePresence>;
 }
 
 /// While a volume comes: what is being done, and how far it is.
@@ -111,15 +155,26 @@ const gestures: [string, string][] = [
     ['Probe: Shift + wheel in space', 'thicken the cut'],
 ];
 const keys: [string, string][] = [
-    ['V W M D N E O R', 'tools'], ['Space', 'play and pause'], ['← →', 'one instant'], ['1 2 3 4', 'views'], ['P', 'picture'], ['F', 'full screen'], ['G', 'gallery'], ['Tab', 'hide the interface'], ['H', 'this help'],
+    ['V W M D N E O R', 'tools'], ['Space', 'play and pause'], ['← →', 'one instant'], ['1 2 3 4', 'views'], ['P', 'picture'], ['F', 'full screen'], ['G', 'gallery'], ['I', 'the panel'], ['Tab', 'hide the interface'],
+    ['H', 'this help'],
 ];
+/// The gestures and the keys: in the help of the window, or alone in a window of their own, kept beside the work.
+export function HelpSheet() {
+    useStore((s) => s.language);
+    return <>
+        <section><h2>{t('Gestures')}</h2><dl>{gestures.map(([what, does]) => <div key={what}><dt>{t(what)}</dt><dd>{t(does)}</dd></div>)}</dl></section>
+        <section><h2>{t('Keys')}</h2><dl>{keys.map(([what, does]) => <div key={what}><dt>{what.split(' ').map((key) => <kbd key={key}>{key}</kbd>)}</dt><dd>{t(does)}</dd></div>)}</dl></section>
+    </>;
+}
 export function Help() {
-    const help = useStore((s) => s.help);
+    const help = useStore((s) => s.help), detaches = useStore((s) => s.detaches);
     return <AnimatePresence>{help && <motion.div key="help" className="veil" data-webfront-region="" initial={{opacity: 0}} animate={{opacity: 1}} exit={{opacity: 0}} onClick={() => set({help: false})}>
         <Glass radius={30} className="help" initial={{scale: 0.92, y: 20}} animate={{scale: 1, y: 0}} exit={{scale: 0.95, opacity: 0}} transition={soft} onClick={(e: React.MouseEvent) => e.stopPropagation()}>
-            <button className="close" onClick={() => set({help: false})} aria-label="close"><Icon name="close" /></button>
-            <section><h2>{t('Gestures')}</h2><dl>{gestures.map(([what, does]) => <div key={what}><dt>{t(what)}</dt><dd>{t(does)}</dd></div>)}</dl></section>
-            <section><h2>{t('Keys')}</h2><dl>{keys.map(([what, does]) => <div key={what}><dt>{what.split(' ').map((key) => <kbd key={key}>{key}</kbd>)}</dt><dd>{t(does)}</dd></div>)}</dl></section>
+            <div className="corner">
+                {detaches && <button className="close plain" onClick={() => detach('help')} title={t('Detach in its own window')} aria-label={t('Detach in its own window')}><Icon name="detach" size={18} /></button>}
+                <button className="close" onClick={() => set({help: false})} aria-label={t('Close')}><Icon name="close" /></button>
+            </div>
+            <HelpSheet />
         </Glass>
     </motion.div>}</AnimatePresence>;
 }

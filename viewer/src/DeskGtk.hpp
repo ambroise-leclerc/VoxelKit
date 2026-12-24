@@ -46,6 +46,11 @@ class Desk {
     }
     explicit Desk(std::shared_ptr<Window> w) : window(std::move(w)) {}
 
+    /// The panels of the page stay in the window: one of their own is not made here yet.
+    static constexpr bool detaches = false;
+    [[nodiscard]] static gfx::Request satelliteRequest() { return {}; }
+    [[nodiscard]] static std::shared_ptr<Window> satellite(const std::string&, int, int) { return nullptr; }
+
     /// GTK keeps the window all but transparent while `prepare()` proves the display: there is nothing to cover.
     void cover() const {}
     void uncover() const {}

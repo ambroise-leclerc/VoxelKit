@@ -4,7 +4,8 @@ import {type FileEntry, type Source, viewer} from '../bridge';
 import {Glass, soft, spring} from '../glass';
 import {t} from '../i18n';
 import {Icon, Mark} from '../icons';
-import {open, set, useStore} from '../store';
+import {keep, open, recall, set, useStore} from '../store';
+import {LanguageChoice} from './Chrome';
 
 const hash = (text: string) => { let h = 2166136261; for (const c of text) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; };
 const hues: Record<string, [number, number]> = {medical: [352, 212], science: [38, 150], demo: [268, 190]};
@@ -31,7 +32,8 @@ function Art({source}: {source: Source}) {
 
 function Card({source, index}: {source: Source; index: number}) {
     return <motion.button className="card" layout initial={{opacity: 0, y: 26}} animate={{opacity: 1, y: 0}} exit={{opacity: 0, scale: 0.94}} transition={{...spring, delay: Math.min(index * 0.028, 0.4)}}
-        whileHover={{y: -6, scale: 1.02}} whileTap={{scale: 0.97}} onClick={() => open(source.id, source.title)}>
+        whileHover={{y: -6, scale: 1.02}} whileTap={{scale: 0.97}} onClick={() => open(source.id, source.title)}
+        onPointerMove={(e: React.PointerEvent<HTMLButtonElement>) => { const r = e.currentTarget.getBoundingClientRect(); e.currentTarget.style.setProperty('--px', `${e.clientX - r.left}px`); e.currentTarget.style.setProperty('--py', `${e.clientY - r.top}px`); }}>
         <div className="card-art"><Art source={source} />
             <span className="badge">{source.modality}</span>
             {source.instants > 1 && <span className="badge time">{source.instants} {t('instants')}</span>}
@@ -54,13 +56,15 @@ export function Gallery() {
     const [filter, setFilter] = useState(0);
     const shown = sources.filter(filters[filter][1]);
     return <Glass radius={34} className="gallery" tint={[0.004, 0.007, 0.018, 0.62]} initial={{opacity: 0, scale: 0.97}} animate={{opacity: 1, scale: 1}} exit={{opacity: 0, scale: 1.03}} transition={soft}>
+        <div className="aurora" aria-hidden="true"><i /><i /><i /></div>
         <div className="gallery-scroll">
             <header>
                 <motion.div className="hero-mark" initial={{rotate: -30, scale: 0.6, opacity: 0}} animate={{rotate: 0, scale: 1, opacity: 1}} transition={{...soft, delay: 0.1}}><Mark size={58} /></motion.div>
                 <div><h1>VoxelKit</h1><p className="dim">{t('Volumes over time, cut any way you like.')}</p></div>
                 <div className="hero-actions">
+                    <LanguageChoice />
                     <motion.button className="primary" whileHover={{scale: 1.04}} whileTap={{scale: 0.96}} onClick={() => set({files: true})}><Icon name="folder" />{t('Open a file')}</motion.button>
-                    {volume && <button className="close" onClick={() => set({gallery: false})} aria-label="close"><Icon name="close" /></button>}
+                    {volume && <button className="close" onClick={() => set({gallery: false})} aria-label={t('Close')}><Icon name="close" /></button>}
                 </div>
             </header>
             <nav className="filters">{filters.map(([label], n) =>
@@ -76,13 +80,13 @@ const sizeOf = (bytes: number) => bytes >= 2 ** 30 ? `${(bytes / 2 ** 30).toFixe
 export function Files() {
     const shownFiles = useStore((s) => s.files);
     const [directory, setDirectory] = useState(''), [files, setFiles] = useState<FileEntry[]>([]);
-    const go = async (where: string) => { const answer = await viewer.files(where); if (answer) { setDirectory(answer.directory); setFiles(answer.files); localStorage.setItem('directory', answer.directory); } };
-    useEffect(() => { if (shownFiles) void go(localStorage.getItem('directory') ?? ''); }, [shownFiles]);
+    const go = async (where: string) => { const answer = await viewer.files(where); if (answer) { setDirectory(answer.directory); setFiles(answer.files); keep('directory', answer.directory); } };
+    useEffect(() => { if (shownFiles) void recall('directory', '').then(go); }, [shownFiles]);
     return <AnimatePresence>{shownFiles && <motion.div key="files" className="veil" data-webfront-region="" initial={{opacity: 0}} animate={{opacity: 1}} exit={{opacity: 0}} onClick={() => set({files: false})}>
         <Glass radius={30} className="files" tint={[0.004, 0.007, 0.018, 0.7]} initial={{scale: 0.92, y: 24}} animate={{scale: 1, y: 0}} exit={{scale: 0.95, opacity: 0}} transition={soft} onClick={(e: React.MouseEvent) => e.stopPropagation()}>
             <header><h2>{t('Open a file')}</h2><span className="dim path">{directory === 'drives' ? t('Drives') : directory}</span>
                 <button className="quiet" onClick={() => void go('drives')}>{t('Drives')}</button>
-                <button className="close" onClick={() => set({files: false})} aria-label="close"><Icon name="close" /></button></header>
+                <button className="close" onClick={() => set({files: false})} aria-label={t('Close')}><Icon name="close" /></button></header>
             <ul>
                 {files.length === 0 && <li className="empty">{t('Nothing to open here')}</li>}
                 {files.map((file) => <li key={file.path}>

@@ -1,4 +1,8 @@
-// The interface is written in English; in a French system it speaks French.
+// The interface is written in English and speaks French too. It starts in the language of the system; the user changes it in the
+// preferences, and the choice is kept (store.ts).
+export type Language = 'en' | 'fr';
+export const languages: [Language, string][] = [['en', 'English'], ['fr', 'Français']];
+
 const french: Record<string, string> = {
     'Volumes over time, cut any way you like.': 'Des volumes dans le temps, coupés comme vous voulez.',
     'Open a file': 'Ouvrir un fichier', 'Open': 'Ouvrir', 'Everything': 'Tout', 'Medical': 'Médical', 'Science': 'Sciences', 'Over time': 'Dans le temps', 'Demonstrations': 'Démonstrations',
@@ -14,7 +18,7 @@ const french: Record<string, string> = {
     'Probe: Shift + wheel in space': 'Sonde : Maj + molette dans l\'espace',
     'Blend between instants': 'Fondre entre les instants', 'Thickness': 'Épaisseur', 'one sample': 'un échantillon', 'Mean': 'Moyenne', 'Darkest': 'Minimum', 'Views': 'Vues',
     'Reset': 'Réinitialiser', 'Fit': 'Ajuster', 'Front': 'Face', 'Side': 'Côté', 'Top': 'Dessus', 'Space': 'Espace', 'Four views': 'Quatre vues', 'Space first': 'L\'espace d\'abord', 'One cut first': 'Une coupe d\'abord', 'Three cuts': 'Trois coupes',
-    'No annotation yet. Pick a tool on the left and draw on a cut.': 'Aucune annotation. Prenez un outil à gauche et dessinez sur une coupe.', 'Export': 'Exporter', 'Remove all': 'Tout retirer', 'A few words…': 'Quelques mots…',
+    'No annotation yet. Pick a tool and draw on a cut.': 'Aucune annotation. Prenez un outil et dessinez sur une coupe.', 'Export': 'Exporter', 'Remove': 'Retirer', 'Remove all': 'Tout retirer', 'A few words…': 'Quelques mots…',
     'mean': 'moyenne', 'samples': 'échantillons', 'length': 'longueur', 'area': 'surface', 'value': 'valeur', 'over time': 'dans le temps',
     'Size': 'Taille', 'Spacing': 'Pas', 'Extent': 'Étendue', 'Samples': 'Échantillons', 'Values': 'Valeurs', 'Format': 'Format', 'Memory': 'Mémoire', 'Shown at': 'Affiché à', 'of its samples': 'de ses échantillons',
     'Scan sector, redrawn in space': 'Secteur de balayage, redressé dans l\'espace', 'Other volumes of this file': 'Autres volumes de ce fichier', 'Source': 'Source', 'Graphics card': 'Carte graphique',
@@ -28,7 +32,14 @@ const french: Record<string, string> = {
     'Drag where the lines meet': 'Glisser le croisement des lignes', 'move the three cuts': 'déplacer les trois coupes', 'Click on a cut': 'Cliquer sur une coupe', 'bring the cuts there': 'y amener les coupes',
     'Right button': 'Bouton droit', 'brightness and contrast': 'luminosité et contraste', 'Shift + drag in space': 'Maj + glisser dans l\'espace', 'turn the cuts': 'tourner les coupes',
     'tools': 'outils', 'play and pause': 'lecture et pause', 'one instant': 'un instant', 'views': 'vues', 'picture': 'image', 'full screen': 'plein écran', 'gallery': 'galerie', 'this help': 'cette aide', 'hide the interface': 'cacher l\'interface',
+    'the panel': 'le panneau',
     'Axial': 'Axiale', 'Coronal': 'Coronale', 'Sagittal': 'Sagittale',
+    'Inspector': 'Inspecteur', 'Preferences': 'Préférences', 'Language': 'Langue', 'Colour': 'Couleur', 'Panels': 'Panneaux', 'Put the panels back': 'Remettre les panneaux en place',
+    'Drag to move, double-click to put back': 'Glisser pour déplacer, double-clic pour remettre en place', 'Drag a panel by its handle; near an edge it makes room for itself.': 'Glissez un panneau par sa poignée ; près d\'un bord, il se fait sa place.',
+    'Detach in its own window': 'Détacher dans sa propre fenêtre', 'Put back in the window': 'Remettre dans la fenêtre', 'Close': 'Fermer',
 };
-const isFrench = navigator.language.toLowerCase().startsWith('fr');
-export const t = (text: string): string => (isFrench && french[text]) || text;
+let language: Language = navigator.language.toLowerCase().startsWith('fr') ? 'fr' : 'en';
+/// The language of the system, which the interface speaks until the user chooses.
+export const systemLanguage = language;
+export const speak = (next: Language) => { language = next; document.documentElement.lang = next; };
+export const t = (text: string): string => (language === 'fr' && french[text]) || text;
