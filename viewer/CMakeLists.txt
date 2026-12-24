@@ -40,7 +40,8 @@ CPMAddPackage(
     GIT_TAG ${VOXELKIT_WEBFRONT_TAG}
     OPTIONS "${VIEWER_WINDOW}" "WEBFRONT_BUILD_EXAMPLES OFF")
 
-# The shaders, compiled to SPIR-V and put in the program as arrays of words: MSVC has no #embed.
+# The shaders, compiled to SPIR-V and put in the program as arrays of words: MSVC has no #embed. The header names them
+# beside itself, not by the path of the build tree, so that it is the same in every tree and the compiler cache serves it.
 set(SHADERS volume slab compose paint blur glass)
 set(SHADER_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/shaders)
 file(MAKE_DIRECTORY ${SHADER_DIRECTORY})
@@ -53,7 +54,7 @@ foreach(shader IN LISTS SHADERS)
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}.comp ${CMAKE_CURRENT_SOURCE_DIR}/shaders/frame.glsl
         COMMENT "Compiling ${shader}.comp" VERBATIM)
     list(APPEND SPIRV ${SHADER_DIRECTORY}/${shader}.spv)
-    string(APPEND SHADER_HEADER "inline constexpr std::uint32_t ${shader}[] = {\n#include \"${SHADER_DIRECTORY}/${shader}.spv\"\n};\n")
+    string(APPEND SHADER_HEADER "inline constexpr std::uint32_t ${shader}[] = {\n#include \"${shader}.spv\"\n};\n")
 endforeach()
 file(CONFIGURE OUTPUT ${SHADER_DIRECTORY}/Shaders.hpp CONTENT "${SHADER_HEADER}}\n" @ONLY)
 add_custom_target(voxelkit_shaders DEPENDS ${SPIRV})

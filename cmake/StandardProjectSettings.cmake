@@ -48,7 +48,6 @@ elseif(MSVC)
     $<$<CONFIG:Release>:/O2>      # Maximum optimization for speed
     $<$<CONFIG:Release>:/Ob2>     # Inline function expansion
     $<$<CONFIG:Release>:/Ot>      # Favor fast code over small code
-    $<$<CONFIG:Release>:/GL>      # Whole program optimization
     
     # Debug settings
     $<$<CONFIG:Debug>:/ZI>        # Enable Edit and Continue debugging
@@ -58,11 +57,11 @@ elseif(MSVC)
     /MP                           # Multi-processor compilation
   )
   
-  # Link-time optimizations for Release builds
+  # Unreferenced and identical functions leave the Release program. Whole program optimisation (/GL and /LTCG) comes with
+  # ENABLE_IPO: with it the link of the viewer takes most of a minute instead of a second, so it is asked for, not imposed.
   add_link_options(
-    $<$<CONFIG:Release>:/LTCG>    # Link-time code generation
-    $<$<CONFIG:Release>:/OPT:REF> # Remove unreferenced functions/data
-    $<$<CONFIG:Release>:/OPT:ICF> # Identical COMDAT folding
+    $<$<CONFIG:Release>:/OPT:REF>
+    $<$<CONFIG:Release>:/OPT:ICF>
   )
 else()
   message(STATUS "No colored compiler diagnostic set for '${CMAKE_CXX_COMPILER_ID}' compiler.")
