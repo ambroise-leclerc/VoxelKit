@@ -1,5 +1,6 @@
 # A short tour of a volume: turn it, thicken a cut, draw a region.
 wait 4
+js voxelkit.set({language: 'en'})
 js webFront.cppFunction('viewer.play')(false)
 wait 0.5
 begin tour 15

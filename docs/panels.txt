@@ -1,0 +1,32 @@
+# The interface arranged: a panel taken to another edge, the language and the colour changed, the panels put back.
+# The pointer of a scenario goes to the engine: what the page is asked is asked with `js`, and `hover` shows where.
+wait 4
+js voxelkit.set({language: 'en'}); webFront.cppFunction('viewer.play')(false)
+wait 1
+begin panels 12
+wait 0.6
+js const grip = document.querySelector('.dock .grip'); grip.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, button: 0, clientX: 43, clientY: 92})); let step = 0; const timer = setInterval(() => { const part = ++step / 28; dispatchEvent(new PointerEvent('pointermove', {clientX: 43 + 1329 * part, clientY: 92 + 208 * part})); if (step === 28) clearInterval(timer); }, 50)
+wait 2.2
+js dispatchEvent(new PointerEvent('pointerup', {}))
+wait 1.4
+hover 719 40
+js voxelkit.set({preferences: true})
+wait 1.0
+hover 703 150
+js document.querySelector('.preferences [lang=fr]').click()
+wait 1.3
+hover 655 225
+js document.querySelectorAll('.accents button')[3].click()
+wait 1.3
+hover 577 150
+js document.querySelector('.preferences [lang=en]').click()
+wait 1.0
+hover 650 342
+js document.querySelector('.preferences .buttons button').click()
+wait 1.4
+js voxelkit.set({preferences: false})
+wait 0.8
+end
+expect voxelkit.state().language === 'en' && voxelkit.state().accent === 3
+expect !voxelkit.state().places.dock.right
+shot panels

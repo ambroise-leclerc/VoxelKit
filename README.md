@@ -29,12 +29,26 @@ its brightest sample, as an angiography does.*
 - **Scan sectors.** Ultrasound volumes stored beam by beam are redrawn in space by the engine itself, at every frame, without a
   resampled copy.
 - **A gallery** of public volumes, fetched once from their authors when you ask for them, and two that the program computes itself.
+- **An interface you arrange.** Each panel moves by its handle and, near an edge of the window, takes its place there while the
+  views make room. On Windows the inspector and the help leave for a window of their own, to sit on another screen. The interface
+  speaks English or French and takes the colour you choose; the language, the colour and the places of the panels are kept from
+  one session to the next.
 
 ![The probe: one thick cut placed by hand in the vessels of the rat brain](docs/images/probe.jpg)
 
 ![A beating heart, with a region and the curve of its mean over the beat](docs/images/heart.jpg)
 
 ![The gallery](docs/images/gallery.jpg)
+
+![A tour of a volume: it is turned, a cut is thickened, a region is drawn](docs/images/tour.gif)
+
+*[docs/tour.txt](docs/tour.txt), played by the program itself: the volume is turned, a cut thickened, a region drawn, and its curve
+over time read.*
+
+![The interface arranged: the tools taken to the right edge, the language and the colour changed](docs/images/panels.gif)
+
+*[docs/panels.txt](docs/panels.txt): the tools are taken to the other edge and the views make room, then the language and the colour
+change, and the panels go back.*
 
 ## Formats
 
